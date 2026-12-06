@@ -1,5 +1,11 @@
-# Service
+# TypeScript service
 
-Use Node.js 26.13.0 and npm 11.11.0 (`nvm use` if using nvm). Run `npm ci`, `npm run format`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, then `npm start`.
+This service is one bounded context. See [the service design](docs/DESIGN.md) for messaging guarantees, RabbitMQ policy prerequisites, and queue isolation.
 
-`HOST` defaults to `0.0.0.0`; `PORT` defaults to `3000` and must be a decimal integer from 1 to 65535. `GET /health/live` reports process liveness only. Readiness, PostgreSQL, RabbitMQ, telemetry, and business handlers are not implemented. `SIGINT` and `SIGTERM` close the server.
+Use Node.js 26.13.0 and npm 11.11.0. Install with `npm ci --ignore-scripts`, then run `npm run typecheck`, `npm run build`, and `npm test`. PostgreSQL and RabbitMQ integration tests require Docker.
+
+Configure `SERVICE_DATABASE_URL`, `SERVICE_RABBITMQ_URL`, `SERVICE_RABBITMQ_MANAGEMENT_URL`, and `SERVICE_OTLP_ENDPOINT` before `npm start`. `SERVICE_IDENTITY` defaults to the generated service name; `SERVICE_EVENT_BINDINGS` selects subscribed event patterns. `SERVICE_HOST` and `SERVICE_PORT` default to `0.0.0.0` and `8080`.
+
+`GET /health/live` reports process liveness; `GET /health/ready` checks PostgreSQL and RabbitMQ. Startup runs migrations and dispatches the transactional outbox. Message consumption requires a real application handler supplied to the composition root.
+
+Enable the shared local gate with `git config core.hooksPath .githooks`. PRs run the same central checks; mutation testing is available through the manual GitHub Actions workflow. Main pushes and selected-branch dispatches build and publish GHCR images.

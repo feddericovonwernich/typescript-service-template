@@ -1,0 +1,33 @@
+# Agent guide
+
+Use only the sections relevant to the assigned task. This service is one DDD bounded context and a standalone npm package; do not add source dependencies on another service.
+
+## Orientation
+
+- `src/startup.ts` is the composition root; `src/application/` defines application ports, and `src/adapters/` contains infrastructure implementations. Domain and application code must not depend on infrastructure.
+- `src/config.ts` validates service configuration. PostgreSQL, RabbitMQ, RabbitMQ management and OTLP URLs are runtime secrets or endpoints; never log or commit credentials.
+- Default startup runs HTTP and the outbox dispatcher. To consume messages, provide a real application `MessageHandler` and transaction-scoped unit-of-work factory to `runService`; never add a fake handler.
+- Messaging uses at-least-once delivery, per-service queues, a transactional inbox/outbox, retries and dead letters. Broker bindings and retry policy are checked before consuming; see `docs/DESIGN.md` for operational prerequisites and redrive.
+- Migrations are in `migrations/`; Protobuf contracts and compatibility baselines are in `proto/` and `test/fixtures/`. Check OpenAPI and Protobuf compatibility when changing contracts.
+- The central quality/security policy is in [service-workflows](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md).
+
+## Planning and design
+
+- Read the relevant requirements, contracts and existing decisions before proposing changes. Put use cases and acceptance scenarios in `docs/use-cases/` when requested; use `docs/decisions/` for durable architecture decisions.
+- State assumptions and keep plans traceable to the request. Do not silently decide business behavior.
+
+## Implementation
+
+- Preserve hexagonal dependency direction; run `npm run architecture` when changing boundaries.
+- Prefer Testcontainers integration tests for service-boundary behavior through real HTTP/message adapters and persistence. Use unit tests for isolated domain decisions and fast edge cases. Cross-service journeys require a system-level harness.
+- Cover relevant rollback, duplicate delivery, retry, dead-letter and recovery cases. Never weaken quality thresholds or hide failures to make a check pass.
+
+## QA and documentation
+
+- Evaluate requested behavior against its acceptance scenarios and real service boundaries. Report exact commands, results, and unverified risks.
+- Update the closest existing documentation when user-visible behavior changes; do not create unrelated documents or modify implementation during a documentation-only task.
+
+## Verification
+
+- Use the pinned Node/npm versions and `npm ci --ignore-scripts`. Enable the authoritative local gate with `git config core.hooksPath .githooks`; it fetches the central gate. Docker is required for integration tests.
+- PR checks and the hook run the central quality gate. Mutation testing is a separate manual workflow. See `README.md` and the central policy for commands, evidence and image publishing.

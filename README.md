@@ -1,19 +1,18 @@
-# TypeScript service generator
+# TypeScript service template
 
-Use Node.js 26.13.0 and npm 11.11.0. From this checkout:
+Private GitHub template for standalone TypeScript microservices, one repository per bounded context.
+
+Use Node.js 26.13.0 and npm 11.11.0 to generate a service:
 
 ```sh
-node generate.mjs orders-api example-owner ../orders-api
+node generate.mjs orders-api github-owner ../orders-api
 cd ../orders-api
-npm ci
-npm run format
-npm run lint
-npm run typecheck
-npm test
-npm run build
-npm start
+npm ci --ignore-scripts
+git config core.hooksPath .githooks
 ```
 
-The generator takes a service name (1–214 lowercase letters or digits separated by single hyphens), a GitHub owner (1–39 letters or digits separated by single hyphens), and a destination whose parent exists. It refuses an existing destination. The owner becomes the package author; generated services are private, standalone npm packages. Run `node --test generate.test.mjs` to test generation.
+The arguments are the service name, GitHub owner and a destination whose parent exists. The generator validates names and refuses an existing destination. It writes a standalone npm package and lockfile; see its `README.md` and `docs/DESIGN.md` for runtime configuration and RabbitMQ prerequisites.
 
-`HOST` defaults to `0.0.0.0`; `PORT` defaults to `3000` and must be a decimal integer from 1 to 65535. `GET /health/live` is process liveness only. There is no readiness endpoint, database, broker, messaging, telemetry, or business handler yet. Integrate those before relying on dependency readiness. `SIGINT` and `SIGTERM` close the Fastify server.
+Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require the central quality check and pull requests before merging.
+
+Run `node --test generate.test.mjs` to verify generation. Template PRs generate a fresh fixture and run the central gate.

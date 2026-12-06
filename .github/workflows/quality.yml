@@ -1,0 +1,17 @@
+name: quality
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  central-quality:
+    uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    with:
+      generate-template: true
+    permissions:
+      contents: read
+      pull-requests: read

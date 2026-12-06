@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+import { readFile, writeFile } from "node:fs/promises";
+
+const path = "target/quality/vitest-results.json";
+const report = JSON.parse(await readFile(path, "utf8"));
+for (const kind of ["postgres", "rabbitmq"]) {
+  const passed = report.testResults?.some(
+    (suite) =>
+      suite.name?.toLowerCase().includes(kind) &&
+      suite.assertionResults?.some(
+        (assertion) => assertion.status === "passed",
+      ),
+  );
+  if (!passed) throw new Error(`Missing passing ${kind} integration evidence`);
+}
+await writeFile(
+  "target/quality/integration.json",
+  `${JSON.stringify({
+    status: "passed",
+    summary: "PostgreSQL and RabbitMQ integration tests passed",
+    artifacts: [path],
+  })}\n`,
+);

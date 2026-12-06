@@ -1,0 +1,23 @@
+# Service design
+
+This repository is one bounded context. Domain and application code are independent of HTTP, PostgreSQL, RabbitMQ and telemetry adapters. `src/startup.ts` composes the infrastructure; default startup serves HTTP and dispatches the transactional outbox. To consume events, pass a real application handler and transaction-scoped unit-of-work factory to `runService`.
+
+## Configuration
+
+Supply `SERVICE_DATABASE_URL`, `SERVICE_RABBITMQ_URL`, `SERVICE_RABBITMQ_MANAGEMENT_URL`, and `SERVICE_OTLP_ENDPOINT` at runtime. The management endpoint must address the same RabbitMQ cluster and virtual host as AMQP and have permission to inspect cluster and queue metadata. Optional `SERVICE_IDENTITY` defaults to the generated package name, and `SERVICE_EVENT_BINDINGS` is a comma-separated list of event routing patterns. `SERVICE_HOST` and `SERVICE_PORT` default to `0.0.0.0` and `8080`.
+
+## Messaging
+
+Messages carry Protobuf wire bytes, an AMQP `message_id`, and an AMQP `type` used as the `service.events` topic-exchange routing key. Each service has its own durable primary, retry and dead-letter queues; replicas of that service share its queue. Inbox claims and application changes share a PostgreSQL transaction. Outbox writes share a transaction with domain writes and are marked sent only after broker confirmation. Delivery is at least once; handlers must be idempotent.
+
+Before the service starts, configure and verify a RabbitMQ policy on its quorum retry queue with `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, and an empty default `dead-letter-exchange`; enable the `stream_queue` feature flag. The service checks the effective policy and does not silently fall back to at-most-once dead-lettering.
+
+Declare required service bindings before publishing. RabbitMQ is not an event log: an unbound or newly added service cannot receive prior messages. Mandatory publishing detects no matching queues, not a particular missing subscriber. Changing a service's subscription requires coordinating replicas; remove stale `service.events` queue bindings explicitly before starting the changed configuration. The service refuses unexpected stale bindings instead of deleting them automatically.
+
+Run `node dist/main.js --redrive-dead-letters` with the same configuration to return dead-letter messages to that service's primary queue. Redrive and broker failures can produce duplicates; operators must preserve and inspect the original messages.
+
+## Contracts and verification
+
+Protobuf contracts live in `proto/`; Buf checks compatibility against `test/fixtures/contracts/proto/`. OpenAPI is generated from HTTP schemas and checked against `test/fixtures/openapi/previous.json`. Use a new contract version for breaking changes rather than rewriting the baseline to hide them.
+
+Run the central local quality gate by enabling the hook with `git config core.hooksPath .githooks`. Tests use Docker/Testcontainers. Mutation testing is a separate manual GitHub Actions workflow; it is not part of the PR or pre-commit gate. The [central quality policy](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md) defines thresholds, exception handling, evidence, and publishing requirements.

@@ -1,2 +1,6 @@
 node_modules/
 dist/
+coverage/
+target/
+reports/
+src/contracts/generated/

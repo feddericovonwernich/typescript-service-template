@@ -24,7 +24,12 @@ async function main() {
   }
   await mkdir(actualTarget);
   try {
-    await cp(template, actualTarget, { recursive: true, filter: (source) => !['node_modules', 'dist'].includes(source.slice(source.lastIndexOf(sep) + 1)) });
+    await cp(template, actualTarget, {
+      recursive: true,
+      filter: (source) =>
+        source !== join(template, 'src', 'contracts', 'generated') &&
+        !['node_modules', 'dist', 'coverage', 'target', 'reports'].includes(basename(source)),
+    });
     for (const file of ['package.json', 'package-lock.json']) {
       const path = join(actualTarget, file);
       const data = JSON.parse(await readFile(path, 'utf8'));

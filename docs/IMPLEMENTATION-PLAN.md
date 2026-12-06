@@ -1,0 +1,101 @@
+# TypeScript Microservice Template Implementation Plan
+
+**Status:** Implementation in progress; the design and shared messaging contract are approved.
+
+**Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
+
+**Architecture:** One repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf, and OpenTelemetry. Both language templates call the existing public `feddericovonwernich/service-workflows` repository, with language-specific gates and shared policy only where the implementation is genuinely common.
+
+**Stack:** Node.js LTS, TypeScript, npm, Fastify, `pg`, `amqplib`, OpenTelemetry, Testcontainers, Vitest, StrykerJS, dependency-cruiser, Buf, and oasdiff. Confirm mutually compatible, supported versions and pin them before implementation. Prefer Node.js 26 LTS if that compatibility check succeeds.
+
+**Scope and constraints**
+- No changes to `importaciones-os`; no domain-specific workflows, deployment platform, or UI.
+- Create the TypeScript template as its own private GitHub repository; do not duplicate the central workflow repository.
+- Preserve the Rust quality gate and existing service compatibility while adding TypeScript support.
+- Use the same central gate in PR CI and the local pre-commit hook. CI mutation testing is manual and separate.
+- Require production line coverage strictly greater than 80% and mutation score at least 80%; missing evidence, empty test sets, or analyzer errors fail closed.
+- Retain Rust policy for dependency licenses, HIGH/CRITICAL vulnerability gating, approved expiring exceptions, scoped permissions, evidence, and GHCR publication.
+- The shared messaging contract was approved before implementation; future changes to it require review.
+
+## Repository responsibilities
+
+| Repository | Responsibility |
+| --- | --- |
+| `typescript-service-template` (new) | Generator, TypeScript service skeleton, migrations, contracts, tests, service-specific architecture policy, hook, caller workflows, `AGENTS.md`, and user-facing design. |
+| `service-workflows` (existing) | TypeScript quality and mutation workflows, pinned tools image, common security/evidence policy and image-publishing support. Keep Rust entry points working. |
+| `rust-service-template` (existing) | Any agreed message-routing/envelope changes needed for interoperability, with tests and an explicit migration path. |
+
+## Parity and acceptance matrix
+
+| Capability | Acceptance evidence |
+| --- | --- |
+| Generation | Generate two differently named services; clean install from committed lockfiles, compile, and run; generated names and queue identities do not collide. |
+| Hexagonal/DDD boundaries | Valid project passes; deliberately forbidden domain-to-adapter import and analyzer failure both fail. No cross-service source dependencies. |
+| HTTP and configuration | Startup rejects absent/invalid settings without leaking secrets; liveness works; readiness reflects actual PostgreSQL and RabbitMQ availability. |
+| Persistence | SQL migrations initialize a clean database; transactional writes commit and rollback correctly. |
+| Messaging | Inbox deduplicates; domain writes and outbox persistence share a transaction; broker confirms precede sent-state update; failed deliveries retry, dead-letter, and redrive without message loss in the exercised cases. |
+| Cross-language | A generated Rust and a generated TypeScript service exchange real Protobuf messages through RabbitMQ in both directions. Verify routing, binary payloads, stable IDs, type metadata, duplicates, and failure/retry behavior. |
+| API and schema contracts | Generate OpenAPI; Buf and oasdiff accept an additive change and reject representative incompatible changes. |
+| Observability | Traces and metrics are exported to an OTLP test receiver; sensitive configuration is absent from logs. |
+| Test quality | Testcontainers exercises PostgreSQL and RabbitMQ. Strictly greater than 80% production line coverage is enforced; exactly 80% and missing coverage fail. |
+| Mutation | Manual workflow fails on a production mutation score below 80%, succeeds at 80% or above, and does not pass on missing/no mutation evidence. It never runs for PRs or the hook. |
+| Security and evidence | Dependency licenses and vulnerability severity are evaluated from full reports; invalid/expired exceptions fail; changed exceptions require the same current-head owner approval as Rust; evidence identifies source revision. |
+| Publishing | Main and selected-branch dispatch derive tags from trusted GitHub context, scan the built image, generate SPDX SBOM, and retain digest/source evidence. Branch dispatch never updates `main`. |
+| CI/local parity | Local hook and PR workflow call the same central gate and fail on unavailable tools, missing reports, or failed checks. |
+| Agent guidance | `AGENTS.md` provides task-specific navigation and operations without requiring unrelated documentation or tests. |
+
+## Work packages
+
+### 1. Establish contracts and resolve publication prerequisite
+
+- [x] Inspect current Rust publisher, consumer, envelope metadata, queue declarations, transaction boundaries, and retry semantics. Record the current wire and operational behavior before changing it.
+- [x] Specify one language-neutral contract: Protobuf bytes; message ID and type metadata; explicit destination/routing; per-service queue, retry, and dead-letter ownership; at-least-once guarantees; confirmation, duplicate, redrive, and ordering semantics. Decide how existing `service.messages` users migrate without silent message loss.
+- [ ] Fix the known existing reusable publisher permission mismatch: the nested quality job requests `pull-requests: read`, but the template publisher caller currently grants none. Preserve least privilege and verify both main and branch-dispatch behavior. This is a prerequisite for claiming TypeScript publishing parity, not evidence that the current publisher works.
+- [x] Review and approve the message contract and migration before changing Rust behavior. Preserve old in-flight messages through an explicit cutover procedure; do not add a permanent compatibility shim.
+- Populated legacy-queue and pending-outbox migration testing is deferred; do not treat existing-message migration as verified by the new-template interoperability tests.
+
+### 2. Create the TypeScript template and runtime
+
+- [x] Create the private template repository and generator. Record exact service-name and owner inputs, output paths, validation, and the command for generating a service. Generate two fixtures with distinct names.
+- [ ] Pin Node, npm, TypeScript, and dependencies; commit the lockfile. Check package engines, licenses, and maintained releases. Run locked installation, formatting, linting, typecheck, and production compilation.
+- [ ] Implement composition root, validated environment configuration, graceful shutdown, Fastify liveness/readiness, PostgreSQL pool, migrations, and OTLP telemetry. Integration-test startup failure, dependency readiness, and telemetry export.
+- [x] Add a failing architecture fixture and dependency-cruiser rules for domain/application/adapters/composition root. Exercise both compliant and forbidden dependency graphs.
+
+### 3. Implement message safety and Rust interoperability
+
+- [ ] Implement the approved Protobuf contract and messaging envelope in both templates, with service-specific queue identities. Include clean migration of the Rust template's existing fixed queue behavior.
+- [x] Implement PostgreSQL transactional outbox and inbox, RabbitMQ confirms and message acknowledgements, retry/dead-letter routing, and operator-invoked redrive. A handler and its unit of work are explicitly supplied; no fake business handler is shipped.
+- [x] Test transaction rollback, duplicate delivery, retry exhaustion, malformed messages, failed publishes, pending outbox recovery, dead-letter, and redrive using real PostgreSQL/RabbitMQ containers.
+- [x] Run Rust-to-TypeScript and TypeScript-to-Rust integration journeys against the same broker and shared contract. Include non-UTF-8 binary payloads and assert service isolation.
+
+### 4. Add TypeScript quality workflows
+
+- [ ] Add a pinned TypeScript quality-tools image and reusable quality workflow to `service-workflows`; leave Rust workflow entry points, names, and requirements intact.
+- [ ] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
+- [ ] Implement and test the existing central exception schema and PR owner-approval rules for npm dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
+- [ ] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
+- [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
+- [ ] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
+
+### 5. Image delivery and operational guidance
+
+- [ ] Extend the existing reusable image publisher only where necessary to support TypeScript; retain Rust coverage and least-privilege permissions. Build a production image from locked dependencies and smoke-test readiness with real PostgreSQL and RabbitMQ.
+- [ ] Scan image vulnerabilities, generate an SPDX SBOM, retain reports and immutable image/source evidence, and publish main/SHA or branch/SHA tags from trusted event context.
+- [ ] Add task-specific `AGENTS.md`, a generation and operation README, service design, message contract navigation, queue-isolation guidance, test instructions, central workflow links, and required branch protection checks.
+
+### 6. End-to-end acceptance and handoff
+
+- [ ] Create a fresh generated TypeScript fixture and run the entire central quality gate and image smoke check. Verify failure cases in the matrix, not only a green path.
+- [ ] Run the cross-language interoperability suite and Rust regression checks, including unchanged Rust quality behavior.
+- [ ] Run real PR quality and subsequent warm-cache CI, the manual mutation workflow, and a manually dispatched branch image publication; inspect the artifacts, tags, and evidence. Exercise main publication through the protected merge path.
+- [ ] Configure and verify template and workflow repository protections; confirm ordinary PRs do not require human approval while quality-exception changes do.
+- [ ] Record exact versions, observed checks, artifacts, timing, and any remaining limitations. Do not claim dark-factory readiness from coverage or mutation scores alone.
+
+## References
+
+- Rust template design: `rust-service-template/docs/DESIGN.md`.
+- Central policy: `https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md`.
+- Node release status: `https://nodejs.org/en/about/previous-releases`.
+- StrykerJS Vitest runner: `https://stryker-mutator.io/docs/stryker-js/vitest-runner`.
+- dependency-cruiser: `https://github.com/sverweij/dependency-cruiser`.
+- Testcontainers modules: `https://node.testcontainers.org/modules/postgresql/` and `https://node.testcontainers.org/modules/rabbitmq/`.

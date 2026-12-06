@@ -1,0 +1,20 @@
+name: publish image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  publish:
+    uses: feddericovonwernich/service-workflows/.github/workflows/publish-image.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    with:
+      language: typescript
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write # Central publisher restricts publication to its final job.

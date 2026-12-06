@@ -1,0 +1,15 @@
+name: mutation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    uses: feddericovonwernich/service-workflows/.github/workflows/typescript-mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    with:
+      generate-template: true
+    permissions:
+      contents: read
