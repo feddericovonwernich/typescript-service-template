@@ -29,6 +29,14 @@
 - Verify cold and warm installations, clean and adversarial license and vulnerability cases, contract compatibility, integration journeys, real Rust/TypeScript interoperability, and production and tools image scans. A tools-image scan alone does not establish that bundled native code is vulnerability-free.
 - A disposable pnpm tools-image probe ran pnpm offline as a non-root user, contained tar 8.1.0, and produced zero HIGH/CRITICAL Trivy findings. The probe is not a production image or a full migration check.
 
+### Execution
+
+1. In `typescript-service-template`, migrate `template/package.json`, its lockfile, `generate.mjs`, generator tests, `template/Dockerfile`, and service guidance. Generate distinct services and check frozen installs, image build, and runtime startup.
+2. In `service-workflows`, migrate `Dockerfile.typescript-quality-tools`, reusable TypeScript quality/mutation workflows, `scripts/run-typescript-quality`, `scripts/typescript-{quality-gate,mutation-gate,tools,checks,policy}`, evidence schemas, and their existing tests. Keep checks centrally owned and use a lockfile-keyed pnpm store plus the separate verified-artifact and Trivy database caches.
+3. Extend trusted-base checks in `scripts/typescript-checks` to import an npm base into an isolated pnpm lockfile. Compare every package identity and integrity with the original lock before building the base; missing, unsupported, or changed entries fail closed.
+4. Update license enumeration and security evidence for pnpm lockfile v9, including dev and platform-optional dependencies; test forged metadata, altered integrity, missing reports, exact coverage thresholds, and mutation inventory tampering.
+5. Generate fresh services; run the shared local gate, affected centralized tests, trusted-base breaking/additive cases, cross-language journeys, production/tools image scans, and cold/warm cache measurements. Run mutation only through its manual workflow. Publish a verified immutable tools-image digest before merging callers or claiming CI readiness.
+
 ## Repository responsibilities
 
 | Repository | Responsibility |
