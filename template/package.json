@@ -18,7 +18,6 @@
     "pretest:mutation": "npm run proto:generate",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "architecture": "node scripts/check-architecture.mjs",
     "lint": "eslint .",
     "format": "prettier --check .",
     "test": "vitest run",

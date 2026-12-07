@@ -18,7 +18,7 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 
 ## Implementation
 
-- Preserve hexagonal dependency direction; run `npm run architecture` when changing boundaries.
+- Preserve hexagonal dependency direction; the shared quality gate checks architecture boundaries.
 - Prefer Testcontainers integration tests for service-boundary behavior through real HTTP/message adapters and persistence. Use unit tests for isolated domain decisions and fast edge cases. Cross-service journeys require a system-level harness.
 - Cover relevant rollback, duplicate delivery, retry, dead-letter and recovery cases. Never weaken quality thresholds or hide failures to make a check pass.
 
