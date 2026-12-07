@@ -2,7 +2,7 @@
 
 **Status:** Implementation in progress; the design and shared messaging contract are approved.
 
-**Release blocker:** The digest-pinned pnpm reusable workflows are awaiting review and merge in [service-workflows#21](https://github.com/feddericovonwernich/service-workflows/pull/21).
+**Release blocker:** The pnpm workflows are published; template CI, mutation, and service-image delivery remain to be verified.
 
 **Direction:** Use pnpm only. The unreleased template's pnpm version becomes the baseline; compatibility with the earlier npm draft is out of scope.
 
@@ -92,7 +92,7 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 
 ### 4. Add TypeScript quality workflows
 
-- [ ] Add a pinned TypeScript quality-tools image and reusable quality workflow to `service-workflows`; leave Rust workflow entry points, names, and requirements intact.
+- [x] Add a pinned TypeScript quality-tools image and reusable quality workflow to `service-workflows`; leave Rust workflow entry points, names, and requirements intact.
 - [x] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
 - [x] Implement and test the existing central exception schema and PR owner-approval rules for TypeScript dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
 - [x] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
@@ -123,7 +123,7 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 - A generated Rust service and the pnpm-installed TypeScript service exchanged messages in both directions through real RabbitMQ and PostgreSQL.
 - Tools and production images passed HIGH/CRITICAL Trivy scans; the production image reached readiness with real PostgreSQL and RabbitMQ. ARM64 archive integrity was verified, but execution could not be tested without emulation.
 - Local pnpm installs downloaded 582 packages in 15.1s cold and reused all 582 with zero downloads in 4.9s warm; GitHub-hosted cache timing remains unverified.
-- The pnpm tools image was published by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20) and is anonymously pullable by its verified immutable digest. The pinned local gate passed; the reusable workflows await [PR #21](https://github.com/feddericovonwernich/service-workflows/pull/21).
+- The pnpm tools image was published by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20) and is anonymously pullable by its verified immutable digest. The pinned local gate passed; the reusable workflows were merged in [PR #21](https://github.com/feddericovonwernich/service-workflows/pull/21).
 - Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, service-image publication, and populated legacy-message migration remain unverified.
 
 ## References
