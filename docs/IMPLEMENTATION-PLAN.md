@@ -4,13 +4,13 @@
 
 **Release blocker:** The TypeScript quality-tools image fails its HIGH/CRITICAL scan because npm bundles vulnerable `tar` 7. The required `tar` 8 has an incompatible API; [npm/cli#10404](https://github.com/npm/cli/issues/10404) tracks upstream remediation. Do not override the dependency or weaken the scan to publish the image.
 
-**Direction:** Replace npm with pnpm; the migration design and its security verification are pending approval.
+**Direction:** Replace npm with pnpm; the migration design is approved and implementation is pending.
 
 **Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
 
 **Architecture:** One repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf, and OpenTelemetry. Both language templates call the existing public `feddericovonwernich/service-workflows` repository, with language-specific gates and shared policy only where the implementation is genuinely common.
 
-**Stack:** Node.js LTS, TypeScript, npm, Fastify, `pg`, `amqplib`, OpenTelemetry, Testcontainers, Vitest, StrykerJS, dependency-cruiser, Buf, and oasdiff. Confirm mutually compatible, supported versions and pin them before implementation. Prefer Node.js 26 LTS if that compatibility check succeeds.
+**Stack:** Node.js LTS, TypeScript, pnpm, Fastify, `pg`, `amqplib`, OpenTelemetry, Testcontainers, Vitest, StrykerJS, dependency-cruiser, Buf, and oasdiff. Pin compatible, supported versions.
 
 **Scope and constraints**
 - No changes to `importaciones-os`; no domain-specific workflows, deployment platform, or UI.
@@ -21,11 +21,19 @@
 - Retain the Rust license allowlist; apply the separately approved TypeScript license additions. Preserve HIGH/CRITICAL vulnerability gating, approved expiring exceptions, scoped permissions, evidence, and GHCR publication.
 - The shared messaging contract was approved before implementation; future changes to it require review.
 
+## Approved pnpm migration
+
+- Pin Node.js 26.13.0 and pnpm 12.27.0, use `pnpm-lock.yaml` and frozen installs with lifecycle scripts disabled. Install a verified pnpm release in the shared tools image; runtime images do not ship npm.
+- Replace npm-specific generator, local hook, CI, caching, licensing, vulnerability, evidence, trusted-baseline, mutation and image-build paths. Preserve the existing thresholds, mandatory centralized analyzers, approved licenses, fail-closed behavior and manual-only mutation workflow.
+- For a trusted base that still uses npm, import its lockfile using pnpm and verify the full dependency identities and integrity before generating the base API. If exact reproduction cannot be established, fail closed rather than weakening compatibility.
+- Verify cold and warm installations, clean and adversarial license and vulnerability cases, contract compatibility, integration journeys, real Rust/TypeScript interoperability, and production and tools image scans. A tools-image scan alone does not establish that bundled native code is vulnerability-free.
+- A disposable pnpm tools-image probe ran pnpm offline as a non-root user, contained tar 8.1.0, and produced zero HIGH/CRITICAL Trivy findings. The probe is not a production image or a full migration check.
+
 ## Repository responsibilities
 
 | Repository | Responsibility |
 | --- | --- |
-| `typescript-service-template` (new) | Generator, TypeScript service skeleton, migrations, contracts, tests, service-specific architecture policy, hook, caller workflows, `AGENTS.md`, and user-facing design. |
+| `typescript-service-template` (new) | Generator, TypeScript service skeleton, migrations, contracts, tests, hook, caller workflows, `AGENTS.md`, and user-facing design. |
 | `service-workflows` (existing) | TypeScript quality and mutation workflows, pinned tools image, common security/evidence policy and image-publishing support. Keep Rust entry points working. |
 | `rust-service-template` (existing) | Any agreed message-routing/envelope changes needed for interoperability, with tests and an explicit migration path. |
 
@@ -81,7 +89,7 @@
 - [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
 - [x] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
 - [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
-- [ ] Approve the pnpm migration design, including trusted npm-base contract handling and lockfile/license/security parity.
+- [x] Approve the pnpm migration design, including trusted npm-base contract handling and lockfile/license/security parity.
 - [ ] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
 - [ ] Verify pnpm installation, complete quality checks, mutation evidence, interoperability, and production/tools image scans.
 
