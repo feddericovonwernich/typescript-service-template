@@ -94,6 +94,14 @@
 - [ ] Configure and verify template and workflow repository protections; confirm ordinary PRs do not require human approval while quality-exception changes do.
 - [ ] Record exact versions, observed checks, artifacts, timing, and any remaining limitations. Do not claim dark-factory readiness from coverage or mutation scores alone.
 
+## Evidence and open risks
+
+- Generated TypeScript service: central local quality gate passed eight tests and 85.79% production line coverage, including trusted-base contract comparisons. Central policy and analyzer regression tests passed.
+- Generated Rust service: broker regression suite passed 24 tests before the final review fixes; the three affected safety regressions and bidirectional Rust/TypeScript broker journey passed afterward.
+- The production TypeScript image passed a real PostgreSQL/RabbitMQ readiness smoke and a Trivy scan with no HIGH/CRITICAL findings. The tools image did not: npm's bundled dependencies produced 32 HIGH/CRITICAL findings.
+- Local gate observations included 2m33s and 1m44s; the later run added trusted-base checks, so this is not a controlled cache benchmark. The npm and Trivy caches occupied approximately 449 MiB and 1.8 GiB, respectively.
+- Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, GitHub image publication, and populated legacy-message migration remain unverified.
+
 ## References
 
 - Rust template design: `rust-service-template/docs/DESIGN.md`.
