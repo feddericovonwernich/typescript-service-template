@@ -2,7 +2,7 @@
 
 **Status:** Implementation in progress; the design and shared messaging contract are approved.
 
-**Release blocker:** The pnpm quality-tools image and reusable workflows have not yet been published and pinned.
+**Release blocker:** The digest-pinned pnpm reusable workflows are awaiting review and merge in [service-workflows#21](https://github.com/feddericovonwernich/service-workflows/pull/21).
 
 **Direction:** Use pnpm only. The unreleased template's pnpm version becomes the baseline; compatibility with the earlier npm draft is out of scope.
 
@@ -123,8 +123,8 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 - A generated Rust service and the pnpm-installed TypeScript service exchanged messages in both directions through real RabbitMQ and PostgreSQL.
 - Tools and production images passed HIGH/CRITICAL Trivy scans; the production image reached readiness with real PostgreSQL and RabbitMQ. ARM64 archive integrity was verified, but execution could not be tested without emulation.
 - Local pnpm installs downloaded 582 packages in 15.1s cold and reused all 582 with zero downloads in 4.9s warm; GitHub-hosted cache timing remains unverified.
-- The pnpm tools-image publication is tracked by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20). Its immutable digest must be pinned before enabling the reusable workflows.
-- Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, GitHub image publication, and populated legacy-message migration remain unverified.
+- The pnpm tools image was published by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20) and is anonymously pullable by its verified immutable digest. The pinned local gate passed; the reusable workflows await [PR #21](https://github.com/feddericovonwernich/service-workflows/pull/21).
+- Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, service-image publication, and populated legacy-message migration remain unverified.
 
 ## References
 
