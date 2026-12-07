@@ -1,8 +1,8 @@
 # TypeScript service template
 
-**Not ready for use:** CI and service-image delivery are still being verified. Track the remaining work in [the implementation plan](docs/IMPLEMENTATION-PLAN.md).
+**Not ready for use:** Service-image delivery is still being verified; full mutation testing is deferred. Track the remaining work in [the implementation plan](docs/IMPLEMENTATION-PLAN.md).
 
-Private GitHub template for standalone TypeScript microservices, one repository per bounded context.
+Public GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
 Use Node.js 26.13.0 and pnpm 12.27.0 to generate a service:
 
