@@ -4,6 +4,8 @@
 
 **Release blocker:** The TypeScript quality-tools image fails its HIGH/CRITICAL scan because npm bundles vulnerable `tar` 7. The required `tar` 8 has an incompatible API; [npm/cli#10404](https://github.com/npm/cli/issues/10404) tracks upstream remediation. Do not override the dependency or weaken the scan to publish the image.
 
+**Direction:** Replace npm with pnpm; the migration design and its security verification are pending approval.
+
 **Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
 
 **Architecture:** One repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf, and OpenTelemetry. Both language templates call the existing public `feddericovonwernich/service-workflows` repository, with language-specific gates and shared policy only where the implementation is genuinely common.
@@ -79,6 +81,9 @@
 - [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
 - [x] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
 - [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
+- [ ] Approve the pnpm migration design, including trusted npm-base contract handling and lockfile/license/security parity.
+- [ ] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
+- [ ] Verify pnpm installation, complete quality checks, mutation evidence, interoperability, and production/tools image scans.
 
 ### 5. Image delivery and operational guidance
 
