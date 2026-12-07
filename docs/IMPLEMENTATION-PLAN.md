@@ -59,8 +59,8 @@
 ### 2. Create the TypeScript template and runtime
 
 - [x] Create the private template repository and generator. Record exact service-name and owner inputs, output paths, validation, and the command for generating a service. Generate two fixtures with distinct names.
-- [ ] Pin Node, npm, TypeScript, and dependencies; commit the lockfile. Check package engines, licenses, and maintained releases. Run locked installation, formatting, linting, typecheck, and production compilation.
-- [ ] Implement composition root, validated environment configuration, graceful shutdown, Fastify liveness/readiness, PostgreSQL pool, migrations, and OTLP telemetry. Integration-test startup failure, dependency readiness, and telemetry export.
+- [x] Pin Node, npm, TypeScript, and dependencies; commit the lockfile. Check package engines, licenses, and maintained releases. Run locked installation, formatting, linting, typecheck, and production compilation.
+- [x] Implement composition root, validated environment configuration, graceful shutdown, Fastify liveness/readiness, PostgreSQL pool, migrations, and OTLP telemetry. Integration-test startup failure, dependency readiness, and telemetry export.
 - [x] Add a failing architecture fixture and dependency-cruiser rules for domain/application/adapters/composition root. Exercise both compliant and forbidden dependency graphs.
 
 ### 3. Implement message safety and Rust interoperability
@@ -73,11 +73,12 @@
 ### 4. Add TypeScript quality workflows
 
 - [ ] Add a pinned TypeScript quality-tools image and reusable quality workflow to `service-workflows`; leave Rust workflow entry points, names, and requirements intact.
-- [ ] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
-- [ ] Implement and test the existing central exception schema and PR owner-approval rules for npm dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
-- [ ] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
+- [x] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
+- [x] Implement and test the existing central exception schema and PR owner-approval rules for npm dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
+- [x] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
 - [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
-- [ ] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
+- [x] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
+- [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
 
 ### 5. Image delivery and operational guidance
 

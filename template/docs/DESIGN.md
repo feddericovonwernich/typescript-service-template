@@ -18,6 +18,6 @@ Run `node dist/main.js --redrive-dead-letters` with the same configuration to re
 
 ## Contracts and verification
 
-Protobuf contracts live in `proto/`; Buf checks compatibility against `test/fixtures/contracts/proto/`. OpenAPI is generated from HTTP schemas and checked against `test/fixtures/openapi/previous.json`. Use a new contract version for breaking changes rather than rewriting the baseline to hide them.
+Protobuf contracts live in `proto/`; OpenAPI is generated from HTTP schemas. The shared gate compares both against the trusted base revision. Use a new contract version for breaking changes.
 
 Run the central local quality gate by enabling the hook with `git config core.hooksPath .githooks`. Tests use Docker/Testcontainers. Mutation testing is a separate manual GitHub Actions workflow; it is not part of the PR or pre-commit gate. The [central quality policy](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md) defines thresholds, exception handling, evidence, and publishing requirements.
