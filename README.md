@@ -1,6 +1,6 @@
 # TypeScript service template
 
-**Not ready for use:** the central TypeScript workflows and a verified tools image are not published yet. Track the release blocker in [the implementation plan](docs/IMPLEMENTATION-PLAN.md).
+**Not ready for use:** CI and service-image delivery are still being verified. Track the remaining work in [the implementation plan](docs/IMPLEMENTATION-PLAN.md).
 
 Private GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
