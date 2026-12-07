@@ -101,7 +101,7 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 - [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
 - [x] Approve the pnpm-only design and retain trusted-base, license, and security checks for future pnpm revisions.
 - [x] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
-- [ ] Verify pnpm installation, complete quality checks, mutation evidence, interoperability, and production/tools image scans.
+- [ ] Verify real CI mutation evidence and ARM64 execution; pnpm installation, local quality gate, interoperability, and amd64 image scans have passed.
 
 ### 5. Image delivery and operational guidance
 
@@ -111,18 +111,19 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 
 ### 6. End-to-end acceptance and handoff
 
-- [ ] Create a fresh generated TypeScript fixture and run the entire central quality gate and image smoke check. Verify failure cases in the matrix, not only a green path.
-- [ ] Run the cross-language interoperability suite and Rust regression checks, including unchanged Rust quality behavior.
+- [x] Create a fresh generated TypeScript fixture and run the entire central quality gate and image smoke check. Verify failure cases in the matrix, not only a green path.
+- [x] Run the cross-language interoperability suite and Rust regression checks, including unchanged Rust quality behavior.
 - [ ] Run real PR quality and subsequent warm-cache CI, the manual mutation workflow, and a manually dispatched branch image publication; inspect the artifacts, tags, and evidence. Exercise main publication through the protected merge path.
 - [ ] Configure and verify template and workflow repository protections; confirm ordinary PRs do not require human approval while quality-exception changes do.
 - [ ] Record exact versions, observed checks, artifacts, timing, and any remaining limitations. Do not claim dark-factory readiness from coverage or mutation scores alone.
 
 ## Evidence and open risks
 
-- Generated TypeScript service: central local quality gate passed eight tests and 85.79% production line coverage, including trusted-base contract comparisons. Central policy and analyzer regression tests passed.
-- Generated Rust service: broker regression suite passed 24 tests before the final review fixes; the three affected safety regressions and bidirectional Rust/TypeScript broker journey passed afterward.
-- The production TypeScript image passed a real PostgreSQL/RabbitMQ readiness smoke and a Trivy scan with no HIGH/CRITICAL findings. The tools image did not: npm's bundled dependencies produced 32 HIGH/CRITICAL findings.
-- Local gate observations included 2m33s and 1m44s; the later run added trusted-base checks, so this is not a controlled cache benchmark. The npm and Trivy caches occupied approximately 449 MiB and 1.8 GiB, respectively.
+- Generated pnpm service: local quality gate passed eight tests with 85.79% line coverage; real pnpm trusted-base contracts and centralized negative-case tests passed.
+- A generated Rust service and the pnpm-installed TypeScript service exchanged messages in both directions through real RabbitMQ and PostgreSQL.
+- Tools and production images passed HIGH/CRITICAL Trivy scans; the production image reached readiness with real PostgreSQL and RabbitMQ. ARM64 archive integrity was verified, but execution could not be tested without emulation.
+- Local pnpm installs downloaded 582 packages in 15.1s cold and reused all 582 with zero downloads in 4.9s warm; GitHub-hosted cache timing remains unverified.
+- The pnpm tools-image publication is tracked by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20). Its immutable digest must be pinned before enabling the reusable workflows.
 - Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, GitHub image publication, and populated legacy-message migration remain unverified.
 
 ## References
