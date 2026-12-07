@@ -2,11 +2,11 @@
 
 **Status:** Implementation in progress; the design and shared messaging contract are approved.
 
-**Release blocker:** The pnpm workflows are published; template CI, mutation, and service-image delivery remain to be verified.
+**Release blocker:** Service-image delivery remains unverified; full mutation testing is deferred at the user's request.
 
 **Direction:** Use pnpm only. The unreleased template's pnpm version becomes the baseline; compatibility with the earlier npm draft is out of scope.
 
-**Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
+**Goal:** Create a public GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
 
 **Architecture:** One repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf, and OpenTelemetry. Both language templates call the existing public `feddericovonwernich/service-workflows` repository, with language-specific gates and shared policy only where the implementation is genuinely common.
 
@@ -14,7 +14,7 @@
 
 **Scope and constraints**
 - No changes to `importaciones-os`; no domain-specific workflows, deployment platform, or UI.
-- Create the TypeScript template as its own private GitHub repository; do not duplicate the central workflow repository.
+- Create the TypeScript template as its own public GitHub repository; do not duplicate the central workflow repository. Generated services may remain private.
 - Preserve the Rust quality gate and existing service compatibility while adding TypeScript support.
 - Use the same central gate in PR CI and the local pre-commit hook. CI mutation testing is manual and separate.
 - Require production line coverage strictly greater than 80% and mutation score at least 80%; missing evidence, empty test sets, or analyzer errors fail closed.
@@ -78,8 +78,8 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 
 ### 2. Create the TypeScript template and runtime
 
-- [x] Create the private template repository and generator. Record exact service-name and owner inputs, output paths, validation, and the command for generating a service. Generate two fixtures with distinct names.
-- [x] Pin Node, npm, TypeScript, and dependencies; commit the lockfile. Check package engines, licenses, and maintained releases. Run locked installation, formatting, linting, typecheck, and production compilation.
+- [x] Create the public template repository and generator. Record exact service-name and owner inputs, output paths, validation, and the command for generating a service. Generate two fixtures with distinct names.
+- [x] Pin Node, pnpm, TypeScript, and dependencies; commit the lockfile. Check package engines, licenses, and maintained releases. Run locked installation, formatting, linting, typecheck, and production compilation.
 - [x] Implement composition root, validated environment configuration, graceful shutdown, Fastify liveness/readiness, PostgreSQL pool, migrations, and OTLP telemetry. Integration-test startup failure, dependency readiness, and telemetry export.
 - [x] Add a failing architecture fixture and dependency-cruiser rules for domain/application/adapters/composition root. Exercise both compliant and forbidden dependency graphs.
 
@@ -96,8 +96,8 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 - [x] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
 - [x] Implement and test the existing central exception schema and PR owner-approval rules for TypeScript dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
 - [x] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
-- [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
-- [ ] Cache lockfile-keyed pnpm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
+- [x] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
+- [x] Cache lockfile-keyed pnpm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
 - [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
 - [x] Approve the pnpm-only design and retain trusted-base, license, and security checks for future pnpm revisions.
 - [x] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
@@ -113,8 +113,10 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 
 - [x] Create a fresh generated TypeScript fixture and run the entire central quality gate and image smoke check. Verify failure cases in the matrix, not only a green path.
 - [x] Run the cross-language interoperability suite and Rust regression checks, including unchanged Rust quality behavior.
-- [ ] Run real PR quality and subsequent warm-cache CI, the manual mutation workflow, and a manually dispatched branch image publication; inspect the artifacts, tags, and evidence. Exercise main publication through the protected merge path.
-- [ ] Configure and verify template and workflow repository protections; confirm ordinary PRs do not require human approval while quality-exception changes do.
+- [x] Run real PR quality and subsequent warm-cache CI.
+- [ ] Verify manually dispatched branch image publication, including artifacts, tags, and evidence; exercise main publication through the protected merge path.
+- [ ] Run the real manual mutation workflow; deferred at the user's request.
+- [x] Configure and verify template and workflow repository protections; ordinary PRs require zero approvals, while quality-exception changes require approval.
 - [ ] Record exact versions, observed checks, artifacts, timing, and any remaining limitations. Do not claim dark-factory readiness from coverage or mutation scores alone.
 
 ## Evidence and open risks
@@ -122,7 +124,7 @@ Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools
 - Generated pnpm service: local quality gate passed eight tests with 85.79% line coverage; real pnpm trusted-base contracts and centralized negative-case tests passed.
 - A generated Rust service and the pnpm-installed TypeScript service exchanged messages in both directions through real RabbitMQ and PostgreSQL.
 - Tools and production images passed HIGH/CRITICAL Trivy scans; the production image reached readiness with real PostgreSQL and RabbitMQ. ARM64 archive integrity was verified, but execution could not be tested without emulation.
-- Local pnpm installs downloaded 582 packages in 15.1s cold and reused all 582 with zero downloads in 4.9s warm; GitHub-hosted cache timing remains unverified.
+- The GitHub PR gate passed cold in 5m45s and warm in 5m43s. All three caches restored; license verification fell from about 54s to 21s, but overall runtime did not materially improve.
 - The pnpm tools image was published by [service-workflows#20](https://github.com/feddericovonwernich/service-workflows/pull/20) and is anonymously pullable by its verified immutable digest. The pinned local gate passed; the reusable workflows were merged in [PR #21](https://github.com/feddericovonwernich/service-workflows/pull/21).
 - Rust PR #6 CI was canceled during active, cold dependency compilation after approximately 30 minutes; no CI pass is claimed. Full-service mutation testing, service-image publication, and populated legacy-message migration remain unverified.
 
