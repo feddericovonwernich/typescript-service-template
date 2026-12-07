@@ -4,6 +4,6 @@ This repository generates standalone TypeScript microservices. Use only the guid
 
 - `generate.mjs` generates a service from `template/`; `generate.test.mjs` covers generation and invalid inputs.
 - `template/AGENTS.md` is copied into generated services and describes their architecture, operations and task-specific conventions.
-- Generate a fresh service when changing template output; test its changed behavior with the pinned Node/npm versions and real infrastructure where relevant.
+- Generate a fresh service when changing template output; test its changed behavior with the pinned Node/pnpm versions and real infrastructure where relevant.
 - PR quality, pre-commit, and mutation policy live in [service-workflows](https://github.com/feddericovonwernich/service-workflows). Mutation is manual and separate from the PR gate.
 - Keep user-facing documentation in `README.md` and `template/docs/`; record only checks actually run and any verification limitations.

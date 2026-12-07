@@ -4,16 +4,16 @@
 
 Private GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
-Use Node.js 26.13.0 and npm 11.11.0 to generate a service:
+Use Node.js 26.13.0 and pnpm 12.27.0 to generate a service:
 
 ```sh
 node generate.mjs orders-api github-owner ../orders-api
 cd ../orders-api
-npm ci --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts
 git config core.hooksPath .githooks
 ```
 
-The arguments are the service name, GitHub owner and a destination whose parent exists. The generator validates names and refuses an existing destination. It writes a standalone npm package and lockfile; see its `README.md` and `docs/DESIGN.md` for runtime configuration and RabbitMQ prerequisites.
+The arguments are the service name, GitHub owner and a destination whose parent exists. The generator validates names and refuses an existing destination. It writes a standalone pnpm package and lockfile; see its `README.md` and `docs/DESIGN.md` for runtime configuration and RabbitMQ prerequisites.
 
 Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require the central quality check and pull requests before merging.
 

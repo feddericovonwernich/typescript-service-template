@@ -1,6 +1,6 @@
 # Agent guide
 
-Use only the sections relevant to the assigned task. This service is one DDD bounded context and a standalone npm package; do not add source dependencies on another service.
+Use only the sections relevant to the assigned task. This service is one DDD bounded context and a standalone pnpm package; do not add source dependencies on another service.
 
 ## Orientation
 
@@ -30,5 +30,5 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 
 ## Verification
 
-- Use the pinned Node/npm versions and `npm ci --ignore-scripts`. Enable the authoritative local gate with `git config core.hooksPath .githooks`; it fetches the central gate. Docker is required for integration tests.
+- Use the pinned Node/pnpm versions and `pnpm install --frozen-lockfile --ignore-scripts`. Enable the authoritative local gate with `git config core.hooksPath .githooks`; it fetches the central gate. Docker is required for integration tests.
 - PR checks and the hook run the central quality gate. Mutation testing is a separate manual workflow. See `README.md` and the central policy for commands, evidence and image publishing.

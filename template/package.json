@@ -6,23 +6,18 @@
   "type": "module",
   "engines": {
     "node": ">=26.13.0 <27",
-    "npm": ">=11.11.0 <12"
+    "pnpm": "12.27.0"
   },
-  "packageManager": "npm@11.11.0",
+  "packageManager": "pnpm@12.27.0",
   "scripts": {
     "proto:generate": "buf generate",
-    "prebuild": "npm run proto:generate",
-    "pretypecheck": "npm run proto:generate",
-    "pretest": "npm run proto:generate",
-    "pretest:coverage": "npm run proto:generate",
-    "pretest:mutation": "npm run proto:generate",
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "pnpm run proto:generate && tsc -p tsconfig.json",
+    "typecheck": "pnpm run proto:generate && tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --check .",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "test:mutation": "stryker run",
+    "test": "pnpm run proto:generate && vitest run",
+    "test:coverage": "pnpm run proto:generate && vitest run --coverage",
+    "test:mutation": "pnpm run proto:generate && stryker run",
     "start": "node dist/main.js"
   },
   "dependencies": {

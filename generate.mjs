@@ -30,14 +30,11 @@ async function main() {
         source !== join(template, 'src', 'contracts', 'generated') &&
         !['node_modules', 'dist', 'coverage', 'target', 'reports'].includes(basename(source)),
     });
-    for (const file of ['package.json', 'package-lock.json']) {
-      const path = join(actualTarget, file);
-      const data = JSON.parse(await readFile(path, 'utf8'));
-      data.name = name;
-      if (file === 'package.json') data.author = owner;
-      else data.packages[''].name = name;
-      await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
-    }
+    const path = join(actualTarget, 'package.json');
+    const data = JSON.parse(await readFile(path, 'utf8'));
+    data.name = name;
+    data.author = owner;
+    await writeFile(path, `${JSON.stringify(data, null, 2)}\n`);
     console.log(`Generated ${name} in ${actualTarget}`);
   } catch (error) {
     await rm(actualTarget, { recursive: true, force: true });

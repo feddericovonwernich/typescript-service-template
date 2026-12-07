@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const generator = fileURLToPath(new URL('./generate.mjs', import.meta.url));
+const templateLock = fileURLToPath(new URL('./template/pnpm-lock.yaml', import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [generator, ...args], { encoding: 'utf8' });
 
 test('generates independent services and rejects unsafe inputs and existing destinations', async () => {
@@ -16,11 +17,10 @@ test('generates independent services and rejects unsafe inputs and existing dest
       const result = run(name, 'example-owner', join(dir, name));
       assert.equal(result.status, 0, result.stderr);
       const pkg = JSON.parse(await readFile(join(dir, name, 'package.json'), 'utf8'));
-      const lock = JSON.parse(await readFile(join(dir, name, 'package-lock.json'), 'utf8'));
+      const lock = await readFile(join(dir, name, 'pnpm-lock.yaml'), 'utf8');
       assert.equal(pkg.name, name);
       assert.equal(pkg.author, 'example-owner');
-      assert.equal(lock.name, name);
-      assert.equal(lock.packages[''].name, name);
+      assert.equal(lock, await readFile(templateLock, 'utf8'));
     }
     for (const name of ['../escape', 'UPPER', '-bad', 'bad--name', 'a'.repeat(215)]) {
       assert.notEqual(run(name, 'owner', join(dir, 'invalid')).status, 0, name);

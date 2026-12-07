@@ -2,9 +2,9 @@
 
 **Status:** Implementation in progress; the design and shared messaging contract are approved.
 
-**Release blocker:** The TypeScript quality-tools image fails its HIGH/CRITICAL scan because npm bundles vulnerable `tar` 7. The required `tar` 8 has an incompatible API; [npm/cli#10404](https://github.com/npm/cli/issues/10404) tracks upstream remediation. Do not override the dependency or weaken the scan to publish the image.
+**Release blocker:** The pnpm quality-tools image and reusable workflows have not yet been published and pinned.
 
-**Direction:** Replace npm with pnpm; the migration design is approved and implementation is pending.
+**Direction:** Use pnpm only. The unreleased template's pnpm version becomes the baseline; compatibility with the earlier npm draft is out of scope.
 
 **Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
 
@@ -25,15 +25,17 @@
 
 - Pin Node.js 26.13.0 and pnpm 12.27.0, use `pnpm-lock.yaml` and frozen installs with lifecycle scripts disabled. Install a verified pnpm release in the shared tools image; runtime images do not ship npm.
 - Replace npm-specific generator, local hook, CI, caching, licensing, vulnerability, evidence, trusted-baseline, mutation and image-build paths. Preserve the existing thresholds, mandatory centralized analyzers, approved licenses, fail-closed behavior and manual-only mutation workflow.
-- For a trusted base that still uses npm, import its lockfile using pnpm and verify the full dependency identities and integrity before generating the base API. If exact reproduction cannot be established, fail closed rather than weakening compatibility.
+- Generate trusted-base contracts from the pnpm baseline. Do not retain an npm compatibility path.
 - Verify cold and warm installations, clean and adversarial license and vulnerability cases, contract compatibility, integration journeys, real Rust/TypeScript interoperability, and production and tools image scans. A tools-image scan alone does not establish that bundled native code is vulnerability-free.
 - A disposable pnpm tools-image probe ran pnpm offline as a non-root user, contained tar 8.1.0, and produced zero HIGH/CRITICAL Trivy findings. The probe is not a production image or a full migration check.
+
+Local pnpm gate: eight service tests passed with 85.79% line coverage; the tools and runtime image scans found no HIGH/CRITICAL vulnerabilities. Publishing and CI verification remain open.
 
 ### Execution
 
 1. In `typescript-service-template`, migrate `template/package.json`, its lockfile, `generate.mjs`, generator tests, `template/Dockerfile`, and service guidance. Generate distinct services and check frozen installs, image build, and runtime startup.
 2. In `service-workflows`, migrate `Dockerfile.typescript-quality-tools`, reusable TypeScript quality/mutation workflows, `scripts/run-typescript-quality`, `scripts/typescript-{quality-gate,mutation-gate,tools,checks,policy}`, evidence schemas, and their existing tests. Keep checks centrally owned and use a lockfile-keyed pnpm store plus the separate verified-artifact and Trivy database caches.
-3. Extend trusted-base checks in `scripts/typescript-checks` to import an npm base into an isolated pnpm lockfile. Compare every package identity and integrity with the original lock before building the base; missing, unsupported, or changed entries fail closed.
+3. Make trusted-base checks in `scripts/typescript-checks` install from `pnpm-lock.yaml` and compare against the trusted base revision; reject missing or rewritten baselines.
 4. Update license enumeration and security evidence for pnpm lockfile v9, including dev and platform-optional dependencies; test forged metadata, altered integrity, missing reports, exact coverage thresholds, and mutation inventory tampering.
 5. Generate fresh services; run the shared local gate, affected centralized tests, trusted-base breaking/additive cases, cross-language journeys, production/tools image scans, and cold/warm cache measurements. Run mutation only through its manual workflow. Publish a verified immutable tools-image digest before merging callers or claiming CI readiness.
 
@@ -92,13 +94,13 @@
 
 - [ ] Add a pinned TypeScript quality-tools image and reusable quality workflow to `service-workflows`; leave Rust workflow entry points, names, and requirements intact.
 - [x] Run formatting, linting, typechecking, compilation, unit/integration tests, production-only line coverage, architecture checks, contract checks, license checks, and dependency scans; emit validated machine-readable evidence.
-- [x] Implement and test the existing central exception schema and PR owner-approval rules for npm dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
+- [x] Implement and test the existing central exception schema and PR owner-approval rules for TypeScript dependencies. Fail on unknown licenses unless an approved, unexpired exception applies. Preserve the complete findings report even when the severity gate filters it.
 - [x] Add manual StrykerJS mutation workflow and evidence; verify threshold boundaries and no-evidence failure. Do not add mutation to PRs or hooks.
 - [ ] Add an opt-in pre-commit hook that fetches the same central gate, fails closed, and accepts no weaker local thresholds.
-- [x] Cache lockfile-keyed npm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
+- [ ] Cache lockfile-keyed pnpm dependencies and BuildKit layers; compare a cold and subsequent warm run while verifying tests actually execute. Do not cache secrets or treat a hit as a passed check.
 - [x] Compare current Protobuf and generated OpenAPI against contracts from the trusted base revision, including generated-template and initial-service cases; reject rewritten PR baselines.
-- [x] Approve the pnpm migration design, including trusted npm-base contract handling and lockfile/license/security parity.
-- [ ] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
+- [x] Approve the pnpm-only design and retain trusted-base, license, and security checks for future pnpm revisions.
+- [x] Migrate the TypeScript template, tools image, central gates, caches, and agent guidance to pnpm.
 - [ ] Verify pnpm installation, complete quality checks, mutation evidence, interoperability, and production/tools image scans.
 
 ### 5. Image delivery and operational guidance
