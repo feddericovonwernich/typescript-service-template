@@ -13,8 +13,8 @@ pnpm install --frozen-lockfile --ignore-scripts
 git config core.hooksPath .githooks
 ```
 
-The arguments are the service name, GitHub owner and a destination whose parent exists. The generator validates names and refuses an existing destination. It writes a standalone pnpm package and lockfile; see its `README.md` and `docs/DESIGN.md` for runtime configuration and RabbitMQ prerequisites.
+The arguments are the service name, GitHub owner and a destination whose parent exists. The generator validates names and refuses an existing destination. It customizes the package name and author and writes a standalone pnpm package and lockfile; see its `README.md` and `docs/DESIGN.md` for runtime configuration and RabbitMQ prerequisites.
 
 Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require the central quality check and pull requests before merging.
 
-Run `node --test generate.test.mjs` to verify generation. Template PRs generate a fresh fixture and run the central gate.
+Template PRs run the central quality gate directly against `template/`. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
