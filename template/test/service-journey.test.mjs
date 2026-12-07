@@ -51,13 +51,6 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       "quorum_queues",
     ]);
     expect(policy.exitCode).toBe(0);
-    await channel.assertExchange("service.events", "topic", { durable: true });
-    await channel.assertQueue("service.billing.messages", { durable: true });
-    await channel.bindQueue(
-      "service.billing.messages",
-      "service.events",
-      "order.created",
-    );
     const config = loadConfig({
       SERVICE_HOST: "127.0.0.1",
       SERVICE_PORT: String(port),
@@ -68,6 +61,44 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       SERVICE_RABBITMQ_MANAGEMENT_URL: `http://journey:test-password@${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`,
       SERVICE_OTLP_ENDPOINT: "http://127.0.0.1:4318",
     });
+    const otherBroker = await new RabbitMQContainer(
+      "rabbitmq:4.1.0-management-alpine",
+    )
+      .withEnvironment({
+        RABBITMQ_DEFAULT_USER: "journey",
+        RABBITMQ_DEFAULT_PASS: "test-password",
+      })
+      .start();
+    try {
+      const wrongManagement = `http://journey:test-password@${otherBroker.getHost()}:${otherBroker.getMappedPort(15672)}`;
+      await expect(
+        runService(
+          { ...config, rabbitmqManagementUrl: wrongManagement },
+          AbortSignal.timeout(30_000),
+        ),
+      ).rejects.toThrow(/connection identity/);
+      const management = `http://${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`;
+      for (const resource of [
+        "/api/exchanges/%2F/service.events",
+        "/api/queues/%2F/service.inventory.messages",
+      ]) {
+        const response = await fetch(`${management}${resource}`, {
+          headers: {
+            authorization: `Basic ${Buffer.from("journey:test-password").toString("base64")}`,
+          },
+        });
+        expect(response.status).toBe(404);
+      }
+    } finally {
+      await otherBroker.stop();
+    }
+    await channel.assertExchange("service.events", "topic", { durable: true });
+    await channel.assertQueue("service.billing.messages", { durable: true });
+    await channel.bindQueue(
+      "service.billing.messages",
+      "service.events",
+      "order.created",
+    );
     const consumer = {
       bindUnitOfWork: (client) => ({
         record: (id) =>

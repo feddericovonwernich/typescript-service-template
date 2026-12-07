@@ -9,3 +9,5 @@ Configure `SERVICE_DATABASE_URL`, `SERVICE_RABBITMQ_URL`, `SERVICE_RABBITMQ_MANA
 `GET /health/live` reports process liveness; `GET /health/ready` checks PostgreSQL and RabbitMQ. Startup runs migrations and dispatches the transactional outbox. Message consumption requires a real application handler supplied to the composition root.
 
 Enable the shared local gate with `git config core.hooksPath .githooks`. PRs run the same central checks; mutation testing is available through the manual GitHub Actions workflow. Main pushes and selected-branch dispatches build and publish GHCR images.
+
+Before distributing an image or other artifact, review `target/quality/licenses.json`, retain required attribution and license notices, and comply with any MPL-2.0 obligations for covered files.

@@ -148,11 +148,12 @@ export async function verifyRetryPolicy(
   }
 }
 
-export async function verifyBindings(
+async function checkBindings(
   managementUrl: string,
   vhost: string,
   identity: string,
   bindings: string[],
+  requireAll: boolean,
 ): Promise<void> {
   try {
     const queue = queueNames(identity).primary;
@@ -188,7 +189,8 @@ export async function verifyBindings(
             throw new Error("Unexpected binding");
           found.add(binding.routing_key);
         }
-        if (bindings.every((binding) => found.has(binding))) return;
+        if (!requireAll || bindings.every((binding) => found.has(binding)))
+          return;
       }
       if (Date.now() >= deadline) throw new Error("Bindings not visible");
       await delay(200);
@@ -198,4 +200,22 @@ export async function verifyBindings(
       "RabbitMQ binding verification failed; coordinate replicas and reconcile service.events bindings before startup",
     );
   }
+}
+
+export async function verifyNoExtraBindings(
+  managementUrl: string,
+  vhost: string,
+  identity: string,
+  bindings: string[],
+): Promise<void> {
+  await checkBindings(managementUrl, vhost, identity, bindings, false);
+}
+
+export async function verifyBindings(
+  managementUrl: string,
+  vhost: string,
+  identity: string,
+  bindings: string[],
+): Promise<void> {
+  await checkBindings(managementUrl, vhost, identity, bindings, true);
 }

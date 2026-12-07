@@ -2,6 +2,8 @@
 
 **Status:** Implementation in progress; the design and shared messaging contract are approved.
 
+**Release blocker:** The TypeScript quality-tools image fails its HIGH/CRITICAL scan because npm bundles vulnerable `tar` 7. The required `tar` 8 has an incompatible API; [npm/cli#10404](https://github.com/npm/cli/issues/10404) tracks upstream remediation. Do not override the dependency or weaken the scan to publish the image.
+
 **Goal:** Create a private GitHub template repository that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security, and delivery capabilities, and prove interoperability between generated Rust and TypeScript services.
 
 **Architecture:** One repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf, and OpenTelemetry. Both language templates call the existing public `feddericovonwernich/service-workflows` repository, with language-specific gates and shared policy only where the implementation is genuinely common.
@@ -14,7 +16,7 @@
 - Preserve the Rust quality gate and existing service compatibility while adding TypeScript support.
 - Use the same central gate in PR CI and the local pre-commit hook. CI mutation testing is manual and separate.
 - Require production line coverage strictly greater than 80% and mutation score at least 80%; missing evidence, empty test sets, or analyzer errors fail closed.
-- Retain Rust policy for dependency licenses, HIGH/CRITICAL vulnerability gating, approved expiring exceptions, scoped permissions, evidence, and GHCR publication.
+- Retain the Rust license allowlist; apply the separately approved TypeScript license additions. Preserve HIGH/CRITICAL vulnerability gating, approved expiring exceptions, scoped permissions, evidence, and GHCR publication.
 - The shared messaging contract was approved before implementation; future changes to it require review.
 
 ## Repository responsibilities

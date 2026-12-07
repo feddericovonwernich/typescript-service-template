@@ -17,7 +17,7 @@ const load = (name) => import(pathToFileURL(path.join(ts, 'dist', name)).href);
 const { EventSchema } = await load('contracts/generated/service/v1/events_pb.js');
 const { declareTopology, publishConfirmed, publishEvent } = await load('adapters/outbound/rabbitmq/messaging.js');
 const { processDelivery } = await load('adapters/inbound/messaging/consumer.js');
-const { verifyBrokerIdentity, verifyRetryPolicy } = await load('adapters/inbound/messaging/policy.js');
+const { verifyBrokerIdentity, verifyRetryPolicy, verifyNoExtraBindings } = await load('adapters/inbound/messaging/policy.js');
 const { enqueue, dispatchOne, inInboxTransaction } = await load('adapters/outbound/postgres/messaging.js');
 const { HandlerFailure } = await load('application/messaging/ports.js');
 const binary = Buffer.from([0, 128, 255]);
@@ -62,8 +62,10 @@ try {
   const connectionName = randomUUID();
   connection = await amqp.connect(env.INTEROP_AMQP, { clientProperties: { connection_name: connectionName } });
   channel = await connection.createConfirmChannel();
-  await declareTopology(channel, 'interop-ts', ['interop.to-ts'], 60000);
-  await declareTopology(channel, 'interop-observer', ['interop.to-ts'], 60000);
+  await verifyBrokerIdentity(management, connectionName, '/');
+  const bindings = ['interop.to-ts'];
+  await declareTopology(channel, 'interop-ts', bindings, () => verifyNoExtraBindings(management, '/', 'interop-ts', bindings), 60000);
+  await declareTopology(channel, 'interop-observer', bindings, () => verifyNoExtraBindings(management, '/', 'interop-observer', bindings), 60000);
   const verifyRetrySafety = async () => {
     await verifyBrokerIdentity(management, connectionName, '/');
     await verifyRetryPolicy(management, '/', 'interop-ts');

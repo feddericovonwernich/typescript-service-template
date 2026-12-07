@@ -12,7 +12,7 @@ Messages carry Protobuf wire bytes, an AMQP `message_id`, and an AMQP `type` use
 
 Before the service starts, configure and verify a RabbitMQ policy on its quorum retry queue with `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, and an empty default `dead-letter-exchange`; enable the `stream_queue` feature flag. The service checks the effective policy and does not silently fall back to at-most-once dead-lettering.
 
-Declare required service bindings before publishing. RabbitMQ is not an event log: an unbound or newly added service cannot receive prior messages. Mandatory publishing detects no matching queues, not a particular missing subscriber. Changing a service's subscription requires coordinating replicas; remove stale `service.events` queue bindings explicitly before starting the changed configuration. The service refuses unexpected stale bindings instead of deleting them automatically.
+Declare required service bindings before publishing. RabbitMQ is not an event log: an unbound or newly added service cannot receive prior messages. Mandatory publishing detects no matching queues, not a particular missing subscriber. Subscription changes require stopping old replicas and serializing topology changes; the management check and binding are not atomic. Remove stale `service.events` queue bindings explicitly before starting the changed configuration. The service refuses unexpected stale bindings instead of deleting them automatically.
 
 Run `node dist/main.js --redrive-dead-letters` with the same configuration to return dead-letter messages to that service's primary queue. Redrive and broker failures can produce duplicates; operators must preserve and inspect the original messages.
 

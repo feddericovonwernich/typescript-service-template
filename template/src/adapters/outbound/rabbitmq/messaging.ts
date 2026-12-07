@@ -63,6 +63,7 @@ export async function declareTopology(
   channel: ConfirmChannel,
   identity: string,
   bindings: string[],
+  verifyExistingBindings: () => Promise<void>,
   retryDelayMs = 1000,
 ): Promise<void> {
   const queues = queueNames(identity);
@@ -88,6 +89,8 @@ export async function declareTopology(
       "x-dead-letter-routing-key": queues.primary,
     },
   });
+  // Deployment must coordinate subscription changes across replicas; this check is not a distributed lock.
+  await verifyExistingBindings();
   for (const binding of bindings)
     await channel.bindQueue(queues.primary, "service.events", binding);
 }

@@ -20,6 +20,7 @@ import { consume, redriveOne } from "./adapters/inbound/messaging/consumer.js";
 import {
   verifyBindings,
   verifyBrokerIdentity,
+  verifyNoExtraBindings,
   verifyRetryPolicy,
 } from "./adapters/inbound/messaging/policy.js";
 import { queueNames } from "./application/messaging/contract.js";
@@ -62,11 +63,18 @@ async function prepareBroker(config: Config): Promise<{
     channel.on("error", () => {
       console.error("RabbitMQ channel error");
     });
-    await declareTopology(channel, config.identity, config.eventBindings);
     await verifyBrokerIdentity(
       config.rabbitmqManagementUrl,
       connectionName,
       config.rabbitmqVhost,
+    );
+    await declareTopology(channel, config.identity, config.eventBindings, () =>
+      verifyNoExtraBindings(
+        config.rabbitmqManagementUrl,
+        config.rabbitmqVhost,
+        config.identity,
+        config.eventBindings,
+      ),
     );
     await verifyRetryPolicy(
       config.rabbitmqManagementUrl,

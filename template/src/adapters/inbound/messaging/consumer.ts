@@ -87,6 +87,7 @@ export async function processDelivery(
   const retry = !malformed && validCount && count < maxRetries;
   const props = properties(message);
   if (retry) props.headers = { ...headers, "x-service-retry-count": count + 1 };
+  if (!retry) delete props.expiration;
   if (retry) await verifyRetrySafety();
   await services.publish(
     "",

@@ -15,6 +15,7 @@ import {
 import {
   verifyBindings,
   verifyBrokerIdentity,
+  verifyNoExtraBindings,
   verifyRetryPolicy,
 } from "../src/adapters/inbound/messaging/policy.ts";
 import { HandlerFailure } from "../src/application/messaging/ports.ts";
@@ -65,12 +66,49 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
     } finally {
       await otherBroker.stop();
     }
+    const preflight = (identity, bindings) => async () => {
+      await verifyBrokerIdentity(management, connectionName, "/");
+      await verifyNoExtraBindings(management, "/", identity, bindings);
+    };
     await expect(
-      declareTopology(channel, "inventory", ["order.\0created"]),
+      declareTopology(
+        channel,
+        "inventory",
+        ["order.\0created"],
+        preflight("inventory", ["order.\0created"]),
+      ),
     ).rejects.toThrow("Invalid topic binding");
-    await declareTopology(channel, "inventory", ["order.created"], 100);
-    await declareTopology(channel, "billing", ["order.*"], 100);
+    await declareTopology(
+      channel,
+      "inventory",
+      ["order.created"],
+      preflight("inventory", ["order.created"]),
+      100,
+    );
+    await declareTopology(
+      channel,
+      "billing",
+      ["order.*"],
+      preflight("billing", ["order.*"]),
+      100,
+    );
     await verifyBindings(management, "/", "inventory", ["order.created"]);
+    await expect(
+      declareTopology(
+        channel,
+        "inventory",
+        ["brand.new"],
+        preflight("inventory", ["brand.new"]),
+        100,
+      ),
+    ).rejects.toThrow("reconcile");
+    await expect(
+      publishEvent(channel, {
+        id: "unwanted",
+        type: "brand.new",
+        payload: Buffer.from([1]),
+      }),
+    ).rejects.toThrow("unroutable");
     await channel.bindQueue(
       "service.inventory.messages",
       "service.events",
@@ -175,6 +213,39 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       redriven.properties.headers["x-service-retry-count"],
     ).toBeUndefined();
     channel.ack(redriven);
+    await publishConfirmed(
+      channel,
+      "",
+      "service.inventory.messages",
+      event.payload,
+      {
+        messageId: "expires-on-primary",
+        type: event.type,
+        expiration: "200",
+        headers: { trace: "retained" },
+      },
+    );
+    const expiring = await channel.get("service.inventory.messages", {
+      noAck: false,
+    });
+    await processDelivery(
+      channel,
+      expiring,
+      "inventory",
+      0,
+      services,
+      verifySafety,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const retained = await channel.get("service.inventory.messages.dead", {
+      noAck: false,
+    });
+    expect(retained.content).toEqual(event.payload);
+    expect(retained.properties.messageId).toBe("expires-on-primary");
+    expect(retained.properties.type).toBe(event.type);
+    expect(retained.properties.headers.trace).toBe("retained");
+    expect(retained.properties.expiration).toBeUndefined();
+    channel.ack(retained);
     await publishConfirmed(
       channel,
       "",
