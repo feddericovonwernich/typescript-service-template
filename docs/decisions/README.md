@@ -29,3 +29,4 @@ Records are append-only. To change a decision, write a new record that supersede
 
 - [ADR-001](ADR-001-guards-ship-with-the-template.md): the guards kit lives in `template/guards/` and ships into every generated service
 - [ADR-002](ADR-002-local-copy-of-architecture-rules.md): generated services enforce a byte copy of the central architecture rules locally
+- [ADR-003](ADR-003-no-required-code-owner-review.md): changes to the guards are not gated by required code-owner review
