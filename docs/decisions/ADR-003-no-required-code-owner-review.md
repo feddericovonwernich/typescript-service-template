@@ -4,7 +4,7 @@
 - **Date:** 2026-12-18
 
 ## Context
-The guards' own configuration is part of what they enforce. When CI compares a pull request with its base, `guard-config` refuses a loosened `template/guards/config.json`, and `architecture-boundaries` refuses any edit to `template/.dependency-cruiser.cjs`, unless the change adds a `Changed:` record to the rule's history entry (or retires the rule with a `Retired:` record). Whoever makes the change can write that record. Changes to the guards' own code under `template/guards/rules/` need no record at all. Issue #8 proposed adding CODEOWNERS and requiring code-owner review on `main`.
+The guards' own configuration is part of what they enforce. When CI compares a pull request with its base, `guard-config` refuses a loosened `template/guards/config.json`, and `architecture-boundaries` refuses any edit to `template/.dependency-cruiser.cjs`, unless the change adds a `Changed:` record to the rule's history entry (`guard-config` also accepts retiring the rule with a `Retired:` record). Whoever makes the change can write that record. Changes to the guards' own code under `template/guards/rules/` need no record at all. Issue #8 proposed adding CODEOWNERS and requiring code-owner review on `main`.
 
 This repository has one collaborator, its owner. Coding agents create branches, push, open pull requests and merge under the owner's GitHub account. GitHub does not let a pull request's author approve it, and `main` enforces its rules for administrators too.
 
@@ -20,7 +20,7 @@ This repository has one collaborator, its owner. Coding agents create branches, 
 Do not gate guard changes on code-owner review while this repository has a single maintainer and agents act under that account, and close #8 as not workable.
 
 Enforced protections that remain:
-- The `Changed:` and `Retired:` records required by `guard-config` and `architecture-boundaries` in CI, which make every loosening of the configuration visible in the diff and permanent in `template/guards/HISTORY.md` (`guard-history` refuses deleting or editing them).
+- The `Changed:` records required by `guard-config` and `architecture-boundaries` in CI (or, for `guard-config`, a `Retired:` record), which make every loosening of the configuration visible in the diff and in `template/guards/HISTORY.md`. `guard-history` refuses deleting an entry or editing or deleting a `Changed:` line; it does not protect `Retired:` lines from later edits.
 - In this repository, the required `generator` job refuses any `template/.dependency-cruiser.cjs` that differs from service-workflows' `scripts/typescript-architecture.cjs`. The architecture rules can only be loosened by changing the central rules first, in another repository.
 - The required `generator`, `guards` and central quality checks on every pull request.
 
