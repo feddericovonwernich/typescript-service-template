@@ -1,6 +1,6 @@
 # Rust / TypeScript messaging contract
 
-Status: approved; implementation in progress.
+Status: approved and implemented in the TypeScript template; exchanged with generated Rust services in both directions (see [scope and acceptance](ACCEPTANCE.md)). Migration of populated legacy Rust state is unverified ([#16](https://github.com/feddericovonwernich/typescript-service-template/issues/16)).
 
 ## Previous Rust topology
 

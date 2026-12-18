@@ -19,6 +19,7 @@ Read this file first, then only what your task needs from the table below.
 | Changing service code, tests or docs | [template/AGENTS.md](template/AGENTS.md) |
 | Changing a guard | [the guard skill](template/.agent/skills/deterministic-guards/SKILL.md) and [the guard history](template/guards/HISTORY.md) |
 | Changing CI, the hook or quality policy | [service-workflows](https://github.com/feddericovonwernich/service-workflows) owns PR quality, pre-commit and mutation policy; mutation is manual and separate from the PR gate |
+| Checking what is verified, or planning work | [scope and acceptance](docs/ACCEPTANCE.md) and the open issues; plans and status go in issues, not docs |
 | Rust interoperability | [the messaging contract](docs/MESSAGING-CONTRACT.md) and `interop/` |
 
 ## Before you finish
