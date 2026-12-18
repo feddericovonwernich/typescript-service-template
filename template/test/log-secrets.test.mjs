@@ -36,16 +36,26 @@ function startService(env) {
     });
   }
   // "close" fires only after the process exited and both pipes drained.
-  const exited = Promise.race([
-    once(child, "close"),
-    new Promise((_, reject) =>
-      setTimeout(
-        () => reject(new Error("service did not exit in time")),
-        60_000,
-      ).unref(),
-    ),
-  ]);
+  const exited = once(child, "close");
   return { child, output, exited };
+}
+
+// Bounds a wait for a child to finish; the timer starts when the wait does.
+async function waitForClose(started, ms = 60_000) {
+  let timer;
+  try {
+    return await Promise.race([
+      started.exited,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("service did not exit in time")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function expectNoSecrets(text) {
@@ -123,7 +133,7 @@ test("service logs never contain credentials from its configuration", async () =
     );
     expect((await fetch(`http://127.0.0.1:${port}/missing`)).status).toBe(404);
     service.child.kill("SIGTERM");
-    await service.exited;
+    await waitForClose(service);
     captured.push(service.output.text);
     // Proves the capture works: Fastify logged the requests.
     expect(service.output.text).toContain("/health/ready");
@@ -136,7 +146,7 @@ test("service logs never contain credentials from its configuration", async () =
         .getConnectionUri()
         .replace(DB_PASSWORD, `wrong-${DB_PASSWORD}`),
     });
-    const [code] = await failing.exited;
+    const [code] = await waitForClose(failing);
     expect(code).toBe(1);
     captured.push(failing.output.text);
     expect(failing.output.text).toContain("Service failed");
@@ -144,7 +154,7 @@ test("service logs never contain credentials from its configuration", async () =
     for (const started of [service, failing]) {
       if (started && started.child.exitCode === null) {
         started.child.kill("SIGKILL");
-        await started.exited.catch(() => {});
+        await waitForClose(started, 10_000).catch(() => {});
       }
     }
     await rabbit?.stop();
