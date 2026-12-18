@@ -16,7 +16,42 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: template/.nvmrc
       - run: node --test generate.test.mjs
+      - name: Architecture rules match the central gate
+        run: |
+          git clone --quiet --depth 1 https://github.com/feddericovonwernich/service-workflows.git "$RUNNER_TEMP/workflows"
+          if ! cmp "$RUNNER_TEMP/workflows/scripts/typescript-architecture.cjs" template/.dependency-cruiser.cjs; then
+            echo "::error file=template/.dependency-cruiser.cjs::differs from service-workflows scripts/typescript-architecture.cjs: copy the central rules (see the architecture-boundaries history entry)"
+            exit 1
+          fi
+
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: template
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0 # the ratchets and the guard history compare with the base
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: template/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: template/.nvmrc
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: sh guards/ci.sh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
 
   central-quality:
     uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.

@@ -8,6 +8,28 @@ permissions:
   pull-requests: read
 
 jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0 # the ratchets and the guard history compare with the base
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: sh guards/ci.sh
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+
   central-quality:
     uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     permissions:

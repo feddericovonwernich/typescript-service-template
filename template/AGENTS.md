@@ -2,6 +2,11 @@
 
 Use only the sections relevant to the assigned task. This service is one DDD bounded context and a standalone pnpm package; do not add source dependencies on another service.
 
+## Rules for every change
+
+- Guards refuse known mistakes mechanically. Keep them in mind on all work, never weaken or bypass one, and when you fix a mistake a program could have refused, add a guard: see [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md) and [the guard history](guards/HISTORY.md).
+- Place files where `layout` in [guards/config.json](guards/config.json) allows: the architecture rules match `src/domain/`, `src/application/` and `src/adapters/inbound|outbound/` by path.
+
 ## Orientation
 
 - `src/startup.ts` is the composition root; `src/application/` defines application ports, and `src/adapters/` contains infrastructure implementations. Domain and application code must not depend on infrastructure.
@@ -14,12 +19,12 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 
 ## Planning and design
 
-- Read the relevant requirements, contracts and existing decisions before proposing changes. Put use cases and acceptance scenarios in `docs/use-cases/` when requested; use `docs/decisions/` for durable architecture decisions.
+- Read the relevant requirements, contracts and existing decisions before proposing changes. Put use cases and acceptance scenarios in `docs/use-cases/` when requested; use [docs/decisions/](docs/decisions/README.md) for durable architecture decisions.
 - State assumptions and keep plans traceable to the request. Do not silently decide business behavior.
 
 ## Implementation
 
-- Preserve hexagonal dependency direction; the shared quality gate checks architecture boundaries.
+- Preserve hexagonal dependency direction; the `architecture-boundaries` guard and the shared quality gate check it.
 - Prefer Testcontainers integration tests for service-boundary behavior through real HTTP/message adapters and persistence. Use unit tests for isolated domain decisions and fast edge cases. Cross-service journeys require a system-level harness.
 - Cover relevant rollback, duplicate delivery, retry, dead-letter and recovery cases. Never weaken quality thresholds or hide failures to make a check pass.
 
@@ -31,4 +36,5 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 ## Verification
 
 - Use the pinned Node/pnpm versions and `pnpm install --frozen-lockfile --ignore-scripts`. Enable the authoritative local gate with `git config core.hooksPath .githooks`; it fetches the central gate. Docker is required for integration tests.
+- Run `python3 guards/run.py` before handing off: guards, their checks and `pnpm test`. Use `--guards` while iterating.
 - PR checks and the hook run the central quality gate. Mutation testing is a separate manual workflow. See `README.md` and the central policy for commands, evidence and image publishing.

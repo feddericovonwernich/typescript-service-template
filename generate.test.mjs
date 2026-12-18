@@ -1,14 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const generator = fileURLToPath(new URL('./generate.mjs', import.meta.url));
-const templateLock = fileURLToPath(new URL('./template/pnpm-lock.yaml', import.meta.url));
+const root = fileURLToPath(new URL('./', import.meta.url));
+const generator = join(root, 'generate.mjs');
+const template = join(root, 'template');
 const run = (...args) => spawnSync(process.execPath, [generator, ...args], { encoding: 'utf8' });
+const tracked = () =>
+  execFileSync('git', ['ls-files', '-z', '--', '.'], { cwd: template, encoding: 'utf8' }).split('\0').filter(Boolean);
+
+async function files(dir, prefix = '') {
+  const out = [];
+  for (const entry of await readdir(join(dir, prefix), { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...(await files(dir, rel)));
+    else out.push(rel);
+  }
+  return out;
+}
 
 test('generates independent services and rejects unsafe inputs and existing destinations', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'service-generator-'));
@@ -17,10 +30,8 @@ test('generates independent services and rejects unsafe inputs and existing dest
       const result = run(name, 'example-owner', join(dir, name));
       assert.equal(result.status, 0, result.stderr);
       const pkg = JSON.parse(await readFile(join(dir, name, 'package.json'), 'utf8'));
-      const lock = await readFile(join(dir, name, 'pnpm-lock.yaml'), 'utf8');
       assert.equal(pkg.name, name);
       assert.equal(pkg.author, 'example-owner');
-      assert.equal(lock, await readFile(templateLock, 'utf8'));
     }
     for (const name of ['../escape', 'UPPER', '-bad', 'bad--name', 'a'.repeat(215)]) {
       assert.notEqual(run(name, 'owner', join(dir, 'invalid')).status, 0, name);
@@ -34,5 +45,50 @@ test('generates independent services and rejects unsafe inputs and existing dest
     assert.notEqual(run('valid', 'owner').status, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a generated service holds every tracked template file unchanged, links kept relative', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'service-generator-'));
+  try {
+    const service = join(dir, 'orders-api');
+    assert.equal(run('orders-api', 'example-owner', service).status, 0);
+    const expected = tracked();
+    for (const rel of ['.github/workflows/quality.yml', '.githooks/pre-commit', 'AGENTS.md', 'guards/run.py',
+      '.dependency-cruiser.cjs', '.agent/skills/deterministic-guards/SKILL.md', 'pnpm-lock.yaml']) {
+      assert.ok(expected.includes(rel), `${rel} is not tracked in template/`);
+    }
+    for (const rel of expected) {
+      const source = await lstat(join(template, rel));
+      const copied = await lstat(join(service, rel));
+      if (source.isSymbolicLink()) {
+        assert.ok(copied.isSymbolicLink(), `${rel} must stay a link`);
+        assert.equal(await readlink(join(service, rel)), await readlink(join(template, rel)), rel);
+      } else if (rel !== 'package.json') {
+        assert.deepEqual(await readFile(join(service, rel)), await readFile(join(template, rel)), rel);
+      }
+    }
+    const present = (await files(service)).filter((rel) => !expected.includes(rel));
+    assert.deepEqual(present, [], 'files the template does not track were copied');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('workflow copies pin the same versions of every action they share', async () => {
+  const pins = async (path) => {
+    const out = new Map();
+    for (const match of (await readFile(path, 'utf8')).matchAll(/uses:\s*([^@\s]+)@(\S+)/g)) {
+      assert.ok(!out.has(match[1]) || out.get(match[1]) === match[2], `${path}: ${match[1]} is pinned to two refs`);
+      out.set(match[1], match[2]);
+    }
+    return out;
+  };
+  const workflows = join(root, '.github', 'workflows');
+  for (const name of await readdir(join(template, '.github', 'workflows'))) {
+    const ours = await pins(join(workflows, name));
+    for (const [action, ref] of await pins(join(template, '.github', 'workflows', name))) {
+      assert.equal(ours.get(action), ref, `${name}: ${action} differs between .github/ and template/.github/`);
+    }
   }
 });

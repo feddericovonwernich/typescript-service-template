@@ -1,0 +1,93 @@
+{
+  "_about": "This repository's guard settings. Keys starting with _ are comments; defaults are in rules/options.py. With --base, guard-config refuses loosening any value unless HISTORY.md records why.",
+  "_test_command": "The service's own tests (Vitest with Testcontainers: Docker is required). CI runs them in the central quality gate, so the guards job runs python3 guards/run.py --checks.",
+  "test_command": [
+    "pnpm",
+    "test"
+  ],
+  "_exclude": "Path prefixes the repository does not own (vendored or generated code), written from the root with forward slashes, e.g. \"vendor/\". file-size skips them and relative-links-resolve checks no links in them (links may still point into them); other rules ignore exclude. A new prefix needs a Changed record in both rules' entries. Git-ignored files are never checked.",
+  "exclude": [],
+  "_size_limit": "400 lines: the largest product file at adoption was a 402-line test (baselined, may only shrink); the next was 226.",
+  "size_limit": 400,
+  "_size_extensions": "Optional: this repository's source extensions, e.g. [\".ts\", \".tsx\"]. Omitted means the broad default list in rules/options.py.",
+  "_enforced_elsewhere": "Rules recorded in HISTORY.md but run by something else: {\"rule-id\": [\"test_command\" or \"ci:<job name>\", \"file that configures it\"]}. The file must name the rule id. A reference, not proof: prove each rule through its real path.",
+  "enforced_elsewhere": {},
+  "_layout": "layout rule: a folder (\".\" for the root) mapped to the entry names allowed directly in it, as globs over one name, \"/\" at the end for a folder, e.g. {\".\": [\"src/\", \"tests/\", \"docs/\", \"guards/\", \"README.md\", \"AGENTS.md\", \".*\", \".*/\"], \"docs\": [\"*.md\"]}: a name without \"/\" matches files only, so dot-files and dot-folders need \".*\" and \".*/\". Globs use the kit dialect (* ? [set]); a glob the base did not have counts as allowing more, even if an old glob covers it. Folders not listed are free. {} restricts nothing. src/ root holds only the composition and infrastructure entry files: new code goes in a layer folder, where architecture-boundaries sees it.",
+  "layout": {
+    ".": [
+      ".agent/",
+      ".claude/",
+      ".githooks/",
+      ".github/",
+      ".dependency-cruiser.cjs",
+      ".dockerignore",
+      ".gitignore",
+      ".nvmrc",
+      ".prettierignore",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "Dockerfile",
+      "README.md",
+      "buf.gen.yaml",
+      "buf.yaml",
+      "eslint.config.mjs",
+      "package.json",
+      "pnpm-lock.yaml",
+      "stryker.config.mjs",
+      "tsconfig.json",
+      "vitest.config.ts",
+      "docs/",
+      "guards/",
+      "migrations/",
+      "proto/",
+      "src/",
+      "test/"
+    ],
+    ".github": [
+      "workflows/"
+    ],
+    ".github/workflows": [
+      "*.yml"
+    ],
+    "docs": [
+      "*.md",
+      "decisions/",
+      "use-cases/"
+    ],
+    "migrations": [
+      "[0-9][0-9][0-9]_*.sql"
+    ],
+    "src": [
+      "app.ts",
+      "config.ts",
+      "main.ts",
+      "startup.ts",
+      "telemetry.ts",
+      "domain/",
+      "application/",
+      "adapters/",
+      "contracts/"
+    ],
+    "src/adapters": [
+      "inbound/",
+      "outbound/"
+    ],
+    "test": [
+      "*.test.mjs",
+      "*.test.ts",
+      "support/"
+    ],
+    "src/contracts": [
+      "generated/"
+    ]
+  },
+  "_skills_folder": "agent-skills-discoverable rule: where skills for agents working on this repository live, one folder each with a SKILL.md. Default .agent/skills.",
+  "_skill_harnesses": "Folders each harness the team uses reads skills from, e.g. [\".claude/skills\", \".omp/skills\"]: each holds a relative link to every skill and nothing else, or is itself one relative link to the skills folder. SKILL.md checks run whenever the skills folder exists.",
+  "skill_harnesses": [
+    ".claude/skills"
+  ],
+  "_generated": "generated-files-current rule: a checked-in generated file (regular, not ignored) mapped to the command that prints it to stdout and writes nothing (writes are reported, never undone), as a list run from the root with no shell, e.g. {\"docs/cli.md\": [\"./scripts/cli-docs\"]}.",
+  "generated": {},
+  "_patterns": "Pattern rules, each a rule of its own with its own HISTORY.md entry: [{\"id\": \"no-sleep-in-tests\", \"scope\": \"tests\", \"pattern\": \"\\\\btime\\\\.sleep\\\\(\", \"files\": [\"tests/**/*.py\"], \"owners\": [\"tests/support/**\"], \"message\": \"wait for the condition itself\"}]. An id is never one of the kit's rule ids. Optional \"skip\": globs for vendored or generated files the repository does not own; a broad glob such as **/*.py also needs \"guards/checks/**\" there, whose fixtures hold text written to match patterns. Globs are root-relative in the kit dialect (* ? [set] within a folder, ** across folders), and each files glob must match at least one file. Matching is line by line and lexical; prefer the language's linter where it has the rule.",
+  "patterns": []
+}
