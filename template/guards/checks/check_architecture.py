@@ -96,6 +96,17 @@ class ArchitectureTest(unittest.TestCase):
         })
         self.assertEqual(self.found(repository), [])
 
+    def test_a_runtime_cycle_hidden_behind_type_only_cycles_is_refused(self):
+        # The analyzer reports this cycle only through shorter cycles that each contain a type-only
+        # edge, so filtering its reports accepted it (found in review of service-workflows#27).
+        files = {}
+        for name, (runtime, typed) in {'a': ('b', 'c'), 'b': ('c', 'a'), 'c': ('a', 'b')}.items():
+            files[f'src/domain/{name}.ts'] = (
+                f"import {{ {runtime} }} from './{runtime}.ts';\nimport type {{ {typed.upper()} }} from './{typed}.ts';\n"
+                f"export interface {name.upper()} {{ tag?: string }}\nexport const {name} = () => 1;\n")
+        found = self.found(self.repo(files))
+        self.assertEqual([(p, m.split(':')[0]) for p, _, m in found], [('src/domain/a.ts', 'no-circular-dependencies')])
+
     def test_a_chained_breach_points_at_the_import_not_a_comment(self):
         repository = self.repo({
             'src/telemetry.ts': "import { metrics } from '@opentelemetry/api';\nexport const meter = metrics;\n",

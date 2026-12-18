@@ -3,9 +3,12 @@
 The rules live in .dependency-cruiser.cjs at the root, a byte copy of the central gate's
 scripts/typescript-architecture.cjs in service-workflows (the template repository's CI checks the
 copy has not drifted). This rule runs the pinned dependency-cruiser over src/, with type-only imports
-included (--ts-pre-compilation-deps, stricter than the central gate's default), and refuses:
+included (the rules set tsPreCompilationDeps; the flag is passed too), and refuses the same as the
+central gate:
 - every violation it reports (domain or application code depending on adapters, entry points or
-  infrastructure libraries; inbound adapters depending on outbound ones; circular dependencies);
+  infrastructure libraries; inbound adapters depending on outbound ones);
+- a cycle of runtime imports, found on the import graph without type-only edges (the analyzer reports
+  only some cycles, and a runtime cycle can hide behind shorter ones that contain a type-only edge);
 - domain or application code that reaches an infrastructure package (fastify, @fastify/*, pg, pg-*,
   node-pg-migrate, amqplib, amqp-*, @opentelemetry/*) directly or through any chain of local modules;
 - an analysis that skipped a production source file, or that could not run;
@@ -102,24 +105,24 @@ def analyze(context):
         return
     for violation in violations:
         name = violation.get('rule', {}).get('name', 'unknown')
-        cycle = violation.get('cycle') or []
-        if name == 'no-circular-dependencies' and cycle and any(
-                'type-only' in step.get('dependencyTypes', []) for step in cycle):
-            continue  # a cycle broken by a type-only import has no runtime effect; the central gate does not see it either
+        if name == 'no-circular-dependencies':
+            continue  # decided below on runtime edges, as the central gate does
         source, target = violation.get('from', ''), violation.get('to', '')
         where = root / source
         yield where, import_line(where, violation.get('unresolvedTo')), (
             f'{name}: {source} must not depend on {target}; {ADVICE.get(name, "follow the rule in " + CONFIG)}')
-    seen, local, packages = set(), {}, {}
+    seen, local, packages, runtime = set(), {}, {}, {}
     for module in modules:
         source = module.get('source', '') if isinstance(module, dict) else ''
         seen.add(source)
-        local[source], packages[source] = [], []
+        local[source], packages[source], runtime[source] = [], [], set()
         for dependency in module.get('dependencies', []):
             resolved = dependency.get('resolved', '')
             specifier = dependency.get('module')
             if resolved.startswith('src/'):
                 local[source].append((resolved, specifier))
+                if 'type-only' not in dependency.get('dependencyTypes', []):
+                    runtime[source].add(resolved)
                 continue
             names = {specifier_package(specifier)}
             if resolved.startswith('node_modules/'):
@@ -150,6 +153,11 @@ def analyze(context):
                 if following not in chain:
                     chain[following] = (current, used)
                     queue.append(following)
+    for component in runtime_cycles(runtime):
+        first = min(component)
+        yield root / first, 1, (
+            f"no-circular-dependencies: {', '.join(sorted(component))} import each other at runtime; "
+            f"{ADVICE['no-circular-dependencies']} (a type-only import does not count)")
     sources = [relative(root, path) for path in owned_files(context, {'.ts'})]
     sources = [rel for rel in sources if rel.startswith('src/') and not rel.startswith(GENERATED)]
     if type(cruised) is not int or cruised < 1 or not sources:
@@ -157,6 +165,53 @@ def analyze(context):
     for rel in sources:
         if rel not in seen:
             yield root / rel, 1, 'dependency-cruiser did not analyze this file: import it from the service or remove it'
+
+
+def runtime_cycles(graph):
+    """Strongly connected components of the runtime import graph that contain a cycle (Tarjan),
+    the same computation as the central gate's."""
+    index, low, stack, on_stack, cycles, counter = {}, {}, [], set(), [], [0]
+
+    def visit(start):
+        work = [(start, iter(sorted(graph.get(start, ()))))]
+        index[start] = low[start] = counter[0]
+        counter[0] += 1
+        stack.append(start)
+        on_stack.add(start)
+        while work:
+            node, edges = work[-1]
+            advanced = False
+            for following in edges:
+                if following not in index:
+                    index[following] = low[following] = counter[0]
+                    counter[0] += 1
+                    stack.append(following)
+                    on_stack.add(following)
+                    work.append((following, iter(sorted(graph.get(following, ())))))
+                    advanced = True
+                    break
+                if following in on_stack:
+                    low[node] = min(low[node], index[following])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                component = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                if len(component) > 1 or node in graph.get(node, ()):
+                    cycles.append(component)
+
+    for node in sorted(graph):
+        if node not in index:
+            visit(node)
+    return cycles
 
 
 def unchanged_config(context):
