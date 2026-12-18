@@ -37,4 +37,4 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 
 - Use the pinned Node/pnpm versions and `pnpm install --frozen-lockfile --ignore-scripts`. Enable the authoritative local gate with `git config core.hooksPath .githooks`; it fetches the central gate. Docker is required for integration tests.
 - Run `python3 guards/run.py` before handing off: guards, their checks and `pnpm test`. Use `--guards` while iterating.
-- PR checks and the hook run the central quality gate. Mutation testing is a separate manual workflow. See `README.md` and the central policy for commands, evidence and image publishing.
+- PR checks and the hook run the central quality gate; the `guards` job runs on PRs and on pushes to `main`. Mutation testing is a separate manual workflow. See `README.md` and the central policy for commands, evidence and image publishing.

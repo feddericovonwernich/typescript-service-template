@@ -18,6 +18,6 @@ The arguments are the service name, GitHub owner and a destination whose parent 
 
 Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require pull requests and both the `guards` and central quality checks before merging.
 
-Template PRs run the central quality gate directly against `template/`. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
+Template PRs run the `generator` and `guards` jobs and the central quality gate directly against `template/`; pushes to `main` run `generator` and `guards` again. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
 
 Generated services ship deterministic guards (`python3 guards/run.py`, Python 3.9+): file size, layout, documentation links, hexagonal/DDD architecture boundaries through dependency-cruiser, pinned runtime versions, and the guards' own history. See `template/guards/HISTORY.md`.
