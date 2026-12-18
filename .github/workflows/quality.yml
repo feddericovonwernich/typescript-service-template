@@ -55,6 +55,26 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
 
+  arm64-image:
+    # Published images are amd64; this proves the Dockerfile builds and the service reaches readiness
+    # with PostgreSQL and RabbitMQ on ARM64, for anyone building it there (ADR-006).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build the production image
+        run: docker build --tag local/service:arm64 template
+      - name: The image is ARM64
+        run: test "$(docker image inspect --format '{{.Architecture}}' local/service:arm64)" = arm64
+      - name: Reach readiness with PostgreSQL and RabbitMQ
+        run: |
+          git clone --quiet --depth 1 https://github.com/feddericovonwernich/service-workflows.git "$RUNNER_TEMP/workflows"
+          bash "$RUNNER_TEMP/workflows/scripts/image-smoke" local/service:arm64
+
   central-quality:
     # On pushes to main the publish-image workflow already runs this same central gate before
     # building; running it here too would only duplicate it. If publish-image.yml is disabled or

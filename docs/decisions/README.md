@@ -32,3 +32,4 @@ Records are append-only. To change a decision, write a new record that supersede
 - [ADR-003](ADR-003-no-required-code-owner-review.md): changes to the guards are not gated by required code-owner review
 - [ADR-004](ADR-004-alpine-security-floors.md): the runtime image pins Alpine packages with security floors, not exact revisions
 - [ADR-005](ADR-005-gate-a-generated-service-on-pull-requests.md): pull requests run the central gate on a freshly generated service
+- [ADR-006](ADR-006-verify-arm64-in-ci.md): ARM64 stays supported and is verified on every pull request
