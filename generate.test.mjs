@@ -84,7 +84,7 @@ test('workflow copies share their triggers and pin the same versions of every ac
     }
     return out;
   };
-  const triggers = async (path) => (await readFile(path, 'utf8')).match(/^on:\n(?:[ \t].*\n|\n)*/m)?.[0];
+  const triggers = async (path) => (await readFile(path, 'utf8')).match(/^on:\n(?:[ \t#].*\n|\n)*/m)?.[0];
   const workflows = join(root, '.github', 'workflows');
   for (const name of await readdir(join(template, '.github', 'workflows'))) {
     const on = await triggers(join(workflows, name));
