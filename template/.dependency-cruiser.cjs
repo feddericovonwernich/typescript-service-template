@@ -16,5 +16,5 @@ module.exports = {
     },
     { name: 'no-circular-dependencies', severity: 'error', from: {}, to: { circular: true } },
   ],
-  options: { preserveSymlinks: true, doNotFollow: { path: 'node_modules' } },
+  options: { preserveSymlinks: true, tsPreCompilationDeps: true, doNotFollow: { path: 'node_modules' } },
 };

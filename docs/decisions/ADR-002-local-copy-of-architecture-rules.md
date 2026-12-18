@@ -18,3 +18,6 @@ Wrap a local copy. `template/.dependency-cruiser.cjs` is a byte copy of the cent
 - The central gate stays the authority in CI: a generated service that loosens its copy still fails the central check.
 - This repository's `generator` job fails when the copy differs from service-workflows `main`, so a central change needs a matching template change.
 - With `--base`, the guard refuses any change to the copy without a new `Changed:` line in its history entry.
+
+## Update, 2026-12-18
+The central gate adopted both stricter checks (service-workflows#26): its rules now set `tsPreCompilationDeps`, and it follows local chains to infrastructure. Both the gate and the local guard now decide cycles on runtime edges only. The local copy no longer differs from the central gate in what it refuses.
