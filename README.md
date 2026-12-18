@@ -1,6 +1,6 @@
 # TypeScript service template
 
-**Status:** generation, the PR quality gate and the guards run on every change. Image publication last succeeded on 2026-12-07 and currently fails ([#12](https://github.com/feddericovonwernich/typescript-service-template/issues/12)). What is verified, and how, is in [scope and acceptance](docs/ACCEPTANCE.md); open work is in [issues](https://github.com/feddericovonwernich/typescript-service-template/issues).
+**Status:** generation checks, the central quality gate and the guards run on every pull request; the generation checks and guards run again on pushes to `main`. Image publication last succeeded on 2026-12-07 and currently fails ([#12](https://github.com/feddericovonwernich/typescript-service-template/issues/12)). What is verified, and how, is in [scope and acceptance](docs/ACCEPTANCE.md); open work is in [issues](https://github.com/feddericovonwernich/typescript-service-template/issues).
 
 Public GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
