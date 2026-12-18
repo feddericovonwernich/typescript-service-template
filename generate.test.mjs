@@ -75,7 +75,7 @@ test('a generated service holds every tracked template file unchanged, links kep
   }
 });
 
-test('workflow copies pin the same versions of every action they share', async () => {
+test('workflow copies share their triggers and pin the same versions of every action', async () => {
   const pins = async (path) => {
     const out = new Map();
     for (const match of (await readFile(path, 'utf8')).matchAll(/uses:\s*([^@\s]+)@(\S+)/g)) {
@@ -84,8 +84,12 @@ test('workflow copies pin the same versions of every action they share', async (
     }
     return out;
   };
+  const triggers = async (path) => (await readFile(path, 'utf8')).match(/^on:\n(?:[ \t].*\n|\n)*/m)?.[0];
   const workflows = join(root, '.github', 'workflows');
   for (const name of await readdir(join(template, '.github', 'workflows'))) {
+    const on = await triggers(join(workflows, name));
+    assert.ok(on, `${name}: no on: block`);
+    assert.equal(await triggers(join(template, '.github', 'workflows', name)), on, `${name}: triggers differ between .github/ and template/.github/`);
     const ours = await pins(join(workflows, name));
     for (const [action, ref] of await pins(join(template, '.github', 'workflows', name))) {
       assert.equal(ours.get(action), ref, `${name}: ${action} differs between .github/ and template/.github/`);

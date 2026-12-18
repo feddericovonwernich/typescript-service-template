@@ -2,6 +2,8 @@ name: quality
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -50,10 +52,13 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: sh guards/ci.sh
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
 
   central-quality:
+    # On pushes to main the publish-image workflow already runs this same central gate before
+    # building; running it here too would only duplicate it.
+    if: github.event_name == 'pull_request'
     uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     with:
       application-path: template

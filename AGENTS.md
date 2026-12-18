@@ -24,4 +24,4 @@ Read this file first, then only what your task needs from the table below.
 ## Before you finish
 
 - `node --test generate.test.mjs` checks generation. In `template/`, after `pnpm install --frozen-lockfile --ignore-scripts`, `python3 guards/run.py` runs the guards, their checks and the service tests (Docker is required).
-- Pull requests run the `generator` and `guards` jobs and the central quality gate. Record only checks actually run and any verification limitations.
+- Pull requests run the `generator` and `guards` jobs and the central quality gate; pushes to `main` run `generator` and `guards` again, and the image publisher runs the central gate. Record only checks actually run and any verification limitations.
