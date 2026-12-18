@@ -12,7 +12,7 @@ The hexagonal/DDD rules (dependency-cruiser) live in service-workflows `scripts/
 - **Make the service's file the only owner.** Changes central policy in another repository and lets each service own its rules.
 
 ## Decision
-Wrap a local copy. `template/.dependency-cruiser.cjs` is a byte copy of the central file, run by the `architecture-boundaries` guard (`guards/rules/architecture.py`), with the same extra checks as the central gate: no infrastructure package reached from domain or application code, and no source file left unanalyzed.
+Wrap a local copy. `template/.dependency-cruiser.cjs` is a byte copy of the central file, run by the `architecture-boundaries` guard (`guards/rules/architecture.py`), with the same extra checks as the central gate (no infrastructure package reached from domain or application code, no source file left unanalyzed), and two that are stricter than the central gate today: type-only imports are analyzed (`--ts-pre-compilation-deps`), and infrastructure reached through a chain of local modules is refused. The central gate should adopt both; until it does, CI there does not catch these cases.
 
 ## Consequences
 - The central gate stays the authority in CI: a generated service that loosens its copy still fails the central check.

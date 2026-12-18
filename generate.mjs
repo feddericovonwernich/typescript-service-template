@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 const template = fileURLToPath(new URL('./template/', import.meta.url));
 const [name, owner, destination, ...extra] = process.argv.slice(2);
 // Local build and tool output in the template root, never part of a generated service.
+// Installed dependencies and Python caches, wherever they are.
+const ANY_DEPTH = new Set(['node_modules', '__pycache__']);
 const LOCAL_OUTPUT = new Set(['node_modules', 'dist', 'coverage', 'target', 'reports', 'src/contracts/generated']);
 
 async function main() {
@@ -31,7 +33,7 @@ async function main() {
       verbatimSymlinks: true, // keep relative links (skills) relative in the generated service
       filter: (source) => {
         const path = relative(template, source).split(sep).join('/');
-        return !LOCAL_OUTPUT.has(path) && basename(source) !== '__pycache__';
+        return !LOCAL_OUTPUT.has(path) && !ANY_DEPTH.has(basename(source));
       },
     });
     const path = join(actualTarget, 'package.json');

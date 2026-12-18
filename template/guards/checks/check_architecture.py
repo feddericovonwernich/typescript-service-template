@@ -52,6 +52,24 @@ class ArchitectureTest(unittest.TestCase):
         self.assertTrue(found)
         self.assertTrue(all(path == 'src/application/port.ts' and line == 1 for path, line, _ in found))
 
+    def test_type_only_imports_are_refused_like_value_imports(self):
+        repository = self.repo({
+            'src/adapters/outbound/db.ts': 'export interface Db { q(): void }\n',
+            'src/domain/entity.ts': "import type { Db } from '../adapters/outbound/db.ts';\nexport type E = Db;\n",
+            'src/application/port.ts': "import type { Pool } from 'pg';\nexport type P = Pool;\n",
+        })
+        found = self.found(repository)
+        self.assertEqual(sorted({path for path, _, _ in found}), ['src/application/port.ts', 'src/domain/entity.ts'])
+
+    def test_infrastructure_reached_through_a_local_module_is_refused(self):
+        repository = self.repo({
+            'src/telemetry.ts': "import { metrics } from '@opentelemetry/api';\nexport const meter = metrics;\n",
+            'src/domain/entity.ts': "// entity\nimport { meter } from '../telemetry.ts';\nexport const e = meter;\n",
+        })
+        found = self.found(repository)
+        self.assertIn(('src/domain/entity.ts', 2), [(path, line) for path, line, _ in found])
+        self.assertTrue(any('through src/telemetry.ts' in message for _, _, message in found))
+
     def test_inbound_adapters_calling_outbound_adapters_are_refused(self):
         repository = self.repo({
             'src/adapters/outbound/db.ts': 'export const db = 1;\n',

@@ -1,14 +1,17 @@
 """runtime-versions-agree: every place that names the Node.js or pnpm version names the pinned one.
 
 The owners are .nvmrc (Node.js) and the packageManager field of package.json (pnpm). The engines
-field, the Dockerfile's base images and pnpm download, and README.md must say the same versions.
+field, every node base image and the pnpm download in the Dockerfile, and README.md must say the same
+versions. A file that stops naming a version, or an image with a moving tag, is refused too.
 """
 import json
 import re
 
 from .kit import Rule, read
 
-NODE_IMAGE = re.compile(r'^\s*FROM\s+node:(?P<version>[0-9][^-@\s]*)', re.IGNORECASE)
+# Any FROM line whose image is node (with or without flags or a registry); its tag must be the pinned version.
+NODE_FROM = re.compile(r'^\s*FROM\s+(?:--\S+\s+)*(?:\S+/)?node(?::(?P<tag>[^@\s]+))?(?:@\S+)?(?:\s+AS\s+\S+)?\s*$', re.IGNORECASE)
+NODE_TAG = re.compile(r'(?P<version>\d+\.\d+\.\d+)(?:-[A-Za-z0-9.]+)?')
 PNPM_DOWNLOAD = re.compile(r'pnpm/releases/download/v(?P<version>[^/\s]+)/')
 PNPM_CHECK = re.compile(r'pnpm --version\)" = "(?P<version>[^"]+)"')
 README_NODE = re.compile(r'Node\.js (?P<version>\d+\.\d+\.\d+)')
@@ -16,12 +19,25 @@ README_PNPM = re.compile(r'pnpm (?P<version>\d+\.\d+\.\d+)')
 
 
 def mentions(path, patterns):
-    if not path.is_file():
-        return
     for number, line in enumerate(read(path).splitlines(), 1):
         for kind, pattern in patterns:
             for found in pattern.finditer(line):
                 yield kind, number, found['version']
+
+
+def node_images(dockerfile, node):
+    images = 0
+    for number, line in enumerate(read(dockerfile).splitlines(), 1):
+        found = NODE_FROM.match(line)
+        if not found:
+            continue
+        images += 1
+        tag = NODE_TAG.fullmatch(found['tag'] or '')
+        if not tag or tag['version'] != node:
+            yield dockerfile, number, (f'the node base image must be tagged with the exact version {node} '
+                                       '(from .nvmrc), not a moving or different tag')
+    if not images:
+        yield dockerfile, 1, f'no node:{node} base image found: build from the pinned Node.js image'
 
 
 def checked(context):
@@ -44,19 +60,30 @@ def checked(context):
     expected = {'node': node, 'pnpm': pnpm}
     owner = {'node': '.nvmrc', 'pnpm': 'packageManager in package.json'}
     engines = package.get('engines', {}) if isinstance(package.get('engines'), dict) else {}
-    if not str(engines.get('node', '')).startswith(f'>={node}'):
+    if not re.fullmatch(rf'>={re.escape(node)}(?:\s.*)?', str(engines.get('node', ''))):
         yield manifest, 1, f'engines.node must start with ">={node}", the version in .nvmrc'
     if engines.get('pnpm') != pnpm:
         yield manifest, 1, f'engines.pnpm must be "{pnpm}", the version in packageManager'
+    if (root / 'Dockerfile').is_file():
+        yield from node_images(root / 'Dockerfile', node)
     checks = (
-        ('Dockerfile', (('node', NODE_IMAGE), ('pnpm', PNPM_DOWNLOAD), ('pnpm', PNPM_CHECK))),
-        ('README.md', (('node', README_NODE), ('pnpm', README_PNPM))),
+        ('Dockerfile', (('pnpm', PNPM_DOWNLOAD), ('pnpm', PNPM_CHECK)), ('pnpm',)),
+        ('README.md', (('node', README_NODE), ('pnpm', README_PNPM)), ('node', 'pnpm')),
     )
-    for rel, patterns in checks:
-        for kind, number, version in mentions(root / rel, patterns):
+    for rel, patterns, required in checks:
+        path = root / rel
+        if not path.is_file():
+            yield path, 1, f'{rel} is missing: it must state the pinned versions'
+            continue
+        named = set()
+        for kind, number, version in mentions(path, patterns):
+            named.add(kind)
             if version != expected[kind]:
-                yield root / rel, number, (f'names {kind} {version}, but {owner[kind]} pins {expected[kind]}: '
-                                           f'change the version in {owner[kind]} and here together')
+                yield path, number, (f'names {kind} {version}, but {owner[kind]} pins {expected[kind]}: '
+                                     f'change the version in {owner[kind]} and here together')
+        for kind in required:
+            if kind not in named:
+                yield path, 1, f'{rel} must name the pinned {kind} version {expected[kind]}'
 
 
 RULES = (

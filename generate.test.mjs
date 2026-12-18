@@ -78,7 +78,10 @@ test('a generated service holds every tracked template file unchanged, links kep
 test('workflow copies pin the same versions of every action they share', async () => {
   const pins = async (path) => {
     const out = new Map();
-    for (const match of (await readFile(path, 'utf8')).matchAll(/uses:\s*([^@\s]+)@(\S+)/g)) out.set(match[1], match[2]);
+    for (const match of (await readFile(path, 'utf8')).matchAll(/uses:\s*([^@\s]+)@(\S+)/g)) {
+      assert.ok(!out.has(match[1]) || out.get(match[1]) === match[2], `${path}: ${match[1]} is pinned to two refs`);
+      out.set(match[1], match[2]);
+    }
     return out;
   };
   const workflows = join(root, '.github', 'workflows');

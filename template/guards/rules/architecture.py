@@ -2,10 +2,12 @@
 
 The rules live in .dependency-cruiser.cjs at the root, a byte copy of the central gate's
 scripts/typescript-architecture.cjs in service-workflows (the template repository's CI checks the
-copy has not drifted). This rule runs the pinned dependency-cruiser over src/ and refuses:
+copy has not drifted). This rule runs the pinned dependency-cruiser over src/, with type-only imports
+included (--ts-pre-compilation-deps, stricter than the central gate's default), and refuses:
 - every violation it reports (domain or application code depending on adapters, entry points or
   infrastructure libraries; inbound adapters depending on outbound ones; circular dependencies);
-- domain or application code that reaches fastify, pg, amqplib or @opentelemetry/* by any import path;
+- domain or application code that reaches an infrastructure package (fastify, @fastify/*, pg, pg-*,
+  node-pg-migrate, amqplib, amqp-*, @opentelemetry/*) directly or through any chain of local modules;
 - an analysis that skipped a production source file, or that could not run;
 - with a base, any change to .dependency-cruiser.cjs without a new Changed line in this rule's
   history entry (the file can be loosened as easily as tightened, and only a reviewer can tell).
@@ -20,7 +22,8 @@ from .settings import changed_lines, recorded
 RULE_ID = 'architecture-boundaries'
 CONFIG = '.dependency-cruiser.cjs'
 DEPCRUISE = 'node_modules/.bin/depcruise'
-INFRASTRUCTURE = ('fastify', 'pg', 'amqplib')
+INFRASTRUCTURE = ('fastify', 'pg', 'node-pg-migrate', 'amqplib')
+INFRASTRUCTURE_PREFIXES = ('@fastify/', 'pg-', 'amqp-', '@opentelemetry/')
 INNER = ('src/domain/', 'src/application/')
 GENERATED = 'src/contracts/generated/'
 ADVICE = {
@@ -32,7 +35,7 @@ ADVICE = {
 
 
 def infrastructure(name):
-    return name in INFRASTRUCTURE or name.startswith('@opentelemetry/')
+    return name in INFRASTRUCTURE or name.startswith(INFRASTRUCTURE_PREFIXES)
 
 
 def package_name(root, resolved):
@@ -71,7 +74,7 @@ def analyze(context):
     if not config.is_file():
         yield config, 1, f'{CONFIG} is missing: restore it from the template (it holds the architecture rules)'
         return
-    argv = program([DEPCRUISE, '--config', CONFIG, '--output-type', 'json', 'src'], root)
+    argv = program([DEPCRUISE, '--config', CONFIG, '--ts-pre-compilation-deps', '--output-type', 'json', 'src'], root)
     if argv is None:
         yield root / DEPCRUISE, 1, 'dependency-cruiser is not installed: run pnpm install --frozen-lockfile --ignore-scripts'
         return
@@ -93,21 +96,43 @@ def analyze(context):
         where = root / source
         yield where, import_line(where, violation.get('unresolvedTo')), (
             f'{name}: {source} must not depend on {target}; {ADVICE.get(name, "follow the rule in " + CONFIG)}')
-    seen = set()
+    seen, local, packages = set(), {}, {}
     for module in modules:
         source = module.get('source', '') if isinstance(module, dict) else ''
         seen.add(source)
-        if not source.startswith(INNER):
-            continue
+        local[source], packages[source] = [], []
         for dependency in module.get('dependencies', []):
             resolved = dependency.get('resolved', '')
-            if not resolved.startswith('node_modules/'):
-                continue
-            name = package_name(root, resolved)
-            if name and infrastructure(name):
+            if resolved.startswith('src/'):
+                local[source].append(resolved)
+            elif resolved.startswith('node_modules/'):
+                name = package_name(root, resolved)
+                if name and infrastructure(name):
+                    packages[source].append((name, dependency.get('module')))
+    for source in sorted(local):
+        if not source.startswith(INNER):
+            continue
+        reported, chain, queue = set(), {source: None}, [source]
+        while queue:  # breadth first, so each package is reported with its shortest chain
+            current = queue.pop(0)
+            for name, specifier in packages.get(current, []):
+                if name in reported:
+                    continue
+                reported.add(name)
+                path, step = [], current
+                while step is not None:
+                    path.append(step)
+                    step = chain[step]
+                path.reverse()
                 where = root / source
-                yield where, import_line(where, dependency.get('module')), (
-                    f'{source} reaches the infrastructure package {name}: keep it in src/adapters/ behind a port')
+                first = path[1] if len(path) > 1 else None
+                via = '' if first is None else f" through {' -> '.join(path[1:])}"
+                yield where, import_line(where, specifier if first is None else os.path.splitext(os.path.basename(first))[0]), (
+                    f'{source} reaches the infrastructure package {name}{via}: keep it in src/adapters/ behind a port')
+            for following in local.get(current, []):
+                if following not in chain:
+                    chain[following] = current
+                    queue.append(following)
     sources = [relative(root, path) for path in owned_files(context, {'.ts'})]
     sources = [rel for rel in sources if rel.startswith('src/') and not rel.startswith(GENERATED)]
     if type(cruised) is not int or cruised < 1 or not sources:

@@ -42,6 +42,20 @@ class RuntimeVersionsTest(unittest.TestCase):
         found = self.repo(Dockerfile=DOCKERFILE.replace('download/v12.27.0', 'download/v12.28.0'))
         self.assertEqual([(path, line) for path, line, _ in found], [('Dockerfile', 2)])
 
+    def test_flagged_registry_and_moving_node_images_are_checked(self):
+        for line in ('FROM --platform=$BUILDPLATFORM node:26.12.0-alpine AS x', 'FROM docker.io/library/node:26.12.0',
+                     'FROM node:latest', 'FROM node'):
+            found = self.repo(Dockerfile=DOCKERFILE + line + '\n')
+            self.assertEqual([(path, number) for path, number, _ in found], [('Dockerfile', 6)], line)
+
+    def test_files_that_stop_naming_the_versions_are_refused(self):
+        self.assertTrue(self.repo(**{'README.md': 'Use the pinned versions.\n'}))
+        self.assertTrue(self.repo(Dockerfile='FROM debian\n'))
+
+    def test_engines_compare_whole_versions(self):
+        package = dict(PACKAGE, engines={'node': '>=26.13.01', 'pnpm': '12.27.0'})
+        self.assertIn('engines.node', self.repo(**{'package.json': json.dumps(package)})[0][2])
+
     def test_missing_owners_are_refused(self):
         self.assertIn('.nvmrc', self.repo(**{'.nvmrc': ''})[0][2])
         self.assertIn('packageManager', self.repo(**{'package.json': '{}'})[0][2])
