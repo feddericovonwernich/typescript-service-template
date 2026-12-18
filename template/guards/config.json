@@ -89,5 +89,15 @@
   "_generated": "generated-files-current rule: a checked-in generated file (regular, not ignored) mapped to the command that prints it to stdout and writes nothing (writes are reported, never undone), as a list run from the root with no shell, e.g. {\"docs/cli.md\": [\"./scripts/cli-docs\"]}.",
   "generated": {},
   "_patterns": "Pattern rules, each a rule of its own with its own HISTORY.md entry: [{\"id\": \"no-sleep-in-tests\", \"scope\": \"tests\", \"pattern\": \"\\\\btime\\\\.sleep\\\\(\", \"files\": [\"tests/**/*.py\"], \"owners\": [\"tests/support/**\"], \"message\": \"wait for the condition itself\"}]. An id is never one of the kit's rule ids. Optional \"skip\": globs for vendored or generated files the repository does not own; a broad glob such as **/*.py also needs \"guards/checks/**\" there, whose fixtures hold text written to match patterns. Globs are root-relative in the kit dialect (* ? [set] within a folder, ** across folders), and each files glob must match at least one file. Matching is line by line and lexical; prefer the language's linter where it has the rule.",
-  "patterns": []
+  "patterns": [
+    {
+      "id": "no-exact-apk-revision-pins",
+      "scope": "code",
+      "pattern": "(?<![<>~!])=[\"']?[0-9][^\\s'\"\\\\]*-r[0-9]+",
+      "files": [
+        "Dockerfile"
+      ],
+      "message": "pin Alpine packages with a security floor ('pkg>=1.2.3-r4'), not an exact revision: Alpine drops superseded revisions and the build breaks"
+    }
+  ]
 }
