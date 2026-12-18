@@ -103,9 +103,9 @@ def analyze(context):
     for violation in violations:
         name = violation.get('rule', {}).get('name', 'unknown')
         cycle = violation.get('cycle') or []
-        if name == 'no-circular-dependencies' and cycle and all(
+        if name == 'no-circular-dependencies' and cycle and any(
                 'type-only' in step.get('dependencyTypes', []) for step in cycle):
-            continue  # a cycle of type-only imports has no runtime effect; the central gate does not see it either
+            continue  # a cycle broken by a type-only import has no runtime effect; the central gate does not see it either
         source, target = violation.get('from', ''), violation.get('to', '')
         where = root / source
         yield where, import_line(where, violation.get('unresolvedTo')), (

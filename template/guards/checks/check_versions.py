@@ -58,6 +58,10 @@ class RuntimeVersionsTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn('download', found[0][2])
 
+    def test_a_commented_out_pnpm_check_does_not_count(self):
+        found = self.repo(Dockerfile=DOCKERFILE.replace(' && test "$(pnpm', '\n# && test "$(pnpm'))
+        self.assertTrue(any('--version check' in message for _, _, message in found))
+
     def test_files_that_stop_naming_the_versions_are_refused(self):
         self.assertTrue(self.repo(**{'README.md': 'Use the pinned versions.\n'}))
         self.assertTrue(self.repo(Dockerfile='FROM debian\n'))

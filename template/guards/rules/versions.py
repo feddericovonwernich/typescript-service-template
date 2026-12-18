@@ -21,7 +21,7 @@ README_PNPM = re.compile(r'pnpm (?P<version>\d+\.\d+\.\d+)')
 def node_images(dockerfile, node):
     images = 0
     for number, line in enumerate(read(dockerfile).splitlines(), 1):
-        found = NODE_FROM.match(line)
+        found = None if line.lstrip().startswith('#') else NODE_FROM.match(line)
         if not found:
             continue
         images += 1
@@ -72,7 +72,8 @@ def checked(context):
         if not path.is_file():
             yield path, 1, f'{rel} is missing: it must state the pinned versions'
             continue
-        text = read(path).splitlines()
+        # Dockerfile comments are not instructions: a commented-out check does not count.
+        text = [('' if rel == 'Dockerfile' and line.lstrip().startswith('#') else line) for line in read(path).splitlines()]
         for kind, what, pattern in patterns:
             named = False
             for number, line in enumerate(text, 1):

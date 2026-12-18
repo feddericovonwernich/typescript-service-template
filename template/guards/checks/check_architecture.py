@@ -89,6 +89,13 @@ class ArchitectureTest(unittest.TestCase):
                           'src/domain/b.ts': "import { a } from './a.ts';\nexport const b = () => a;\n"})
         self.assertTrue(any('no-circular-dependencies' in m for _, _, m in self.found(repository)))
 
+    def test_a_cycle_with_one_type_only_import_is_accepted(self):
+        repository = self.repo({
+            'src/domain/a.ts': "import type { B } from './b.ts';\nexport interface A { b: B }\nexport const a = 1;\n",
+            'src/domain/b.ts': "import { a } from './a.ts';\nexport interface B { n: number }\nexport const b = a;\n",
+        })
+        self.assertEqual(self.found(repository), [])
+
     def test_a_chained_breach_points_at_the_import_not_a_comment(self):
         repository = self.repo({
             'src/telemetry.ts': "import { metrics } from '@opentelemetry/api';\nexport const meter = metrics;\n",
