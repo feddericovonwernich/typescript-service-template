@@ -35,7 +35,16 @@ function startService(env) {
       output.text += chunk;
     });
   }
-  const exited = once(child, "exit");
+  // "close" fires only after the process exited and both pipes drained.
+  const exited = Promise.race([
+    once(child, "close"),
+    new Promise((_, reject) =>
+      setTimeout(
+        () => reject(new Error("service did not exit in time")),
+        60_000,
+      ).unref(),
+    ),
+  ]);
   return { child, output, exited };
 }
 
@@ -59,6 +68,7 @@ test("service logs never contain credentials from its configuration", async () =
   let postgres;
   let rabbit;
   let service;
+  let failing;
   const captured = [];
   try {
     postgres = await new PostgreSqlContainer("postgres:17.2-alpine")
@@ -119,7 +129,7 @@ test("service logs never contain credentials from its configuration", async () =
     expect(service.output.text).toContain("/health/ready");
 
     // Failure path: the database rejects the configured credentials.
-    const failing = startService({
+    failing = startService({
       ...env,
       SERVICE_PORT: String(await freePort()),
       SERVICE_DATABASE_URL: postgres
@@ -131,9 +141,11 @@ test("service logs never contain credentials from its configuration", async () =
     captured.push(failing.output.text);
     expect(failing.output.text).toContain("Service failed");
   } finally {
-    if (service && service.child.exitCode === null) {
-      service.child.kill("SIGKILL");
-      await service.exited;
+    for (const started of [service, failing]) {
+      if (started && started.child.exitCode === null) {
+        started.child.kill("SIGKILL");
+        await started.exited.catch(() => {});
+      }
     }
     await rabbit?.stop();
     await postgres?.stop();
