@@ -1,1 +1,4 @@
 pnpm-lock.yaml
+# The guards kit (Python and its data) and the byte copy of the central architecture rules.
+guards/
+.dependency-cruiser.cjs

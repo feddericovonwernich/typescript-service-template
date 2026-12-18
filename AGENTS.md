@@ -1,9 +1,27 @@
 # Agent guide
 
-This repository generates standalone TypeScript microservices. Use only the guidance relevant to the assigned task; do not add business-specific behavior to the template.
+This repository is a public GitHub template that generates standalone TypeScript microservices. `generate.mjs` copies `template/` into a new service; `template/` is also the service the template's own CI builds and publishes. Do not add business-specific behavior to the template. People start at [README.md](README.md).
 
-- `generate.mjs` generates a service from `template/`; `generate.test.mjs` covers generation and invalid inputs.
-- `template/AGENTS.md` is copied into generated services and describes their architecture, operations and task-specific conventions.
-- Generate a fresh service when changing template output; test its changed behavior with the pinned Node/pnpm versions and real infrastructure where relevant.
-- PR quality, pre-commit, and mutation policy live in [service-workflows](https://github.com/feddericovonwernich/service-workflows). Mutation is manual and separate from the PR gate.
-- Keep user-facing documentation in `README.md` and `template/docs/`; record only checks actually run and any verification limitations.
+Read this file first, then only what your task needs from the table below.
+
+## Rules for every change
+
+- Anything under `template/` ships into every generated service and is guarded there: follow [template/AGENTS.md](template/AGENTS.md) and its [deterministic-guards](template/.agent/skills/deterministic-guards/SKILL.md) skill. Never weaken or bypass a guard.
+- Workflows exist twice: `.github/workflows/` (this repository) and `template/.github/workflows/` (generated services). Change both together; `generate.test.mjs` refuses copies whose pinned actions differ.
+- Decisions a reviewer could make differently get a record in [docs/decisions/](docs/decisions/README.md).
+- Commits, pushes, PRs and merges each need the owner's authorization.
+
+## What to read for your task
+
+| Task | Read first |
+|---|---|
+| Changing the generator | `generate.mjs`, `generate.test.mjs` |
+| Changing service code, tests or docs | [template/AGENTS.md](template/AGENTS.md) |
+| Changing a guard | [the guard skill](template/.agent/skills/deterministic-guards/SKILL.md) and [the guard history](template/guards/HISTORY.md) |
+| Changing CI, the hook or quality policy | [service-workflows](https://github.com/feddericovonwernich/service-workflows) owns PR quality, pre-commit and mutation policy; mutation is manual and separate from the PR gate |
+| Rust interoperability | [the messaging contract](docs/MESSAGING-CONTRACT.md) and `interop/` |
+
+## Before you finish
+
+- `node --test generate.test.mjs` checks generation. In `template/`, after `pnpm install --frozen-lockfile --ignore-scripts`, `python3 guards/run.py` runs the guards, their checks and the service tests (Docker is required).
+- Pull requests run the `generator` and `guards` jobs and the central quality gate. Record only checks actually run and any verification limitations.

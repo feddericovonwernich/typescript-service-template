@@ -4,3 +4,4 @@ coverage/
 target/
 reports/
 src/contracts/generated/
+__pycache__/

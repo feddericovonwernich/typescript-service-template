@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const template = fileURLToPath(new URL('./template/', import.meta.url));
 const [name, owner, destination, ...extra] = process.argv.slice(2);
+// Local build and tool output in the template root, never part of a generated service.
+const LOCAL_OUTPUT = new Set(['node_modules', 'dist', 'coverage', 'target', 'reports', 'src/contracts/generated']);
 
 async function main() {
   if (extra.length || !name || !owner || !destination) {
@@ -26,9 +28,11 @@ async function main() {
   try {
     await cp(template, actualTarget, {
       recursive: true,
-      filter: (source) =>
-        source !== join(template, 'src', 'contracts', 'generated') &&
-        !['node_modules', 'dist', 'coverage', 'target', 'reports'].includes(basename(source)),
+      verbatimSymlinks: true, // keep relative links (skills) relative in the generated service
+      filter: (source) => {
+        const path = relative(template, source).split(sep).join('/');
+        return !LOCAL_OUTPUT.has(path) && basename(source) !== '__pycache__';
+      },
     });
     const path = join(actualTarget, 'package.json');
     const data = JSON.parse(await readFile(path, 'utf8'));

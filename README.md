@@ -4,7 +4,7 @@
 
 Public GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
-Use Node.js 26.13.0 and pnpm 12.27.0 to generate a service:
+Use the Node.js version in `template/.nvmrc` and the pnpm version in `packageManager` of `template/package.json` to generate a service:
 
 ```sh
 node generate.mjs orders-api github-owner ../orders-api
@@ -18,3 +18,5 @@ The arguments are the service name, GitHub owner and a destination whose parent 
 Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require the central quality check and pull requests before merging.
 
 Template PRs run the central quality gate directly against `template/`. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
+
+Generated services ship deterministic guards (`python3 guards/run.py`, Python 3.9+): file size, layout, documentation links, hexagonal/DDD architecture boundaries through dependency-cruiser, pinned runtime versions, and the guards' own history. See `template/guards/HISTORY.md`.

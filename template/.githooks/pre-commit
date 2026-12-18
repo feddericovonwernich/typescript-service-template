@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 service_root=$(git rev-parse --show-toplevel)
+python3 "$service_root/guards/run.py" --checks
 temporary_directory=$(mktemp -d)
 trap 'rm -rf "$temporary_directory"' EXIT
 git clone --depth 1 --branch main https://github.com/feddericovonwernich/service-workflows.git \
