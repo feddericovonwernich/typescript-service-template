@@ -93,7 +93,7 @@
     {
       "id": "no-exact-apk-revision-pins",
       "scope": "code",
-      "pattern": "(?<![<>~])=[0-9][^\\s'\"\\\\]*-r[0-9]+",
+      "pattern": "(?<![<>~!])=[\"']?[0-9][^\\s'\"\\\\]*-r[0-9]+",
       "files": [
         "Dockerfile"
       ],

@@ -80,6 +80,6 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Added:** local-alpine-floor-pins, 2026-12-18
 - **Prevents:** exact Alpine package revision pins (`busybox=1.37.0-r31`) in the Dockerfile.
 - **Incident:** the runtime stage pinned `busybox=1.37.0-r31` and related packages. When Alpine 3.23 shipped `-r34` and dropped `-r31`, `apk` failed with "unable to select packages", and every image build and publication from `main` failed (typescript-service-template#12).
-- **Comply:** state a security floor (`'busybox>=1.37.0-r31'`, quoted for the shell) so newer patch revisions are accepted; the image's base digest and the HIGH/CRITICAL Trivy gate keep it reproducible enough and safe. Raise the floor when a fix matters.
+- **Comply:** state a security floor (`'busybox>=1.37.0-r31'`, quoted for the shell) so newer patch revisions are accepted; the image's base digest and the HIGH/CRITICAL Trivy gate keep it reproducible enough and safe. Raise the floor when a fix matters. Not caught: a pin without a revision (`busybox=1.37.0`), a ceiling (`busybox<=1.37.0-r31`) and a pin through a variable; avoid them too.
 
 ## Retired
