@@ -14,6 +14,7 @@ included (--ts-pre-compilation-deps, stricter than the central gate's default), 
 """
 import json
 import os
+import re
 import subprocess
 
 from .kit import Rule, base_path, owned_files, program, read, relative, text_at_base
@@ -58,12 +59,21 @@ def package_name(root, resolved):
     return None
 
 
+def specifier_package(specifier):
+    """The package a bare import specifier names ('pg', '@fastify/cors/x' -> '@fastify/cors'), or None."""
+    if not specifier or specifier.startswith(('.', '/', 'node:')) or specifier.startswith('#'):
+        return None
+    parts = specifier.split('/')
+    return '/'.join(parts[:2]) if specifier.startswith('@') and len(parts) > 1 else parts[0]
+
+
 def import_line(path, specifier):
     """The first line naming the imported module, so the breach points at the import; 1 if not found."""
     if not specifier or not path.is_file():
         return 1
+    quoted = re.compile(r'''['"]''' + re.escape(specifier) + r'''['"]''')
     for number, line in enumerate(read(path).splitlines(), 1):
-        if specifier in line:
+        if quoted.search(line):
             return number
     return 1
 
@@ -92,6 +102,10 @@ def analyze(context):
         return
     for violation in violations:
         name = violation.get('rule', {}).get('name', 'unknown')
+        cycle = violation.get('cycle') or []
+        if name == 'no-circular-dependencies' and cycle and all(
+                'type-only' in step.get('dependencyTypes', []) for step in cycle):
+            continue  # a cycle of type-only imports has no runtime effect; the central gate does not see it either
         source, target = violation.get('from', ''), violation.get('to', '')
         where = root / source
         yield where, import_line(where, violation.get('unresolvedTo')), (
@@ -103,16 +117,19 @@ def analyze(context):
         local[source], packages[source] = [], []
         for dependency in module.get('dependencies', []):
             resolved = dependency.get('resolved', '')
+            specifier = dependency.get('module')
             if resolved.startswith('src/'):
-                local[source].append(resolved)
-            elif resolved.startswith('node_modules/'):
-                name = package_name(root, resolved)
-                if name and infrastructure(name):
-                    packages[source].append((name, dependency.get('module')))
+                local[source].append((resolved, specifier))
+                continue
+            names = {specifier_package(specifier)}
+            if resolved.startswith('node_modules/'):
+                names.add(package_name(root, resolved))
+            for name in sorted(n for n in names if n and infrastructure(n)):
+                packages[source].append((name, specifier))
     for source in sorted(local):
         if not source.startswith(INNER):
             continue
-        reported, chain, queue = set(), {source: None}, [source]
+        reported, chain, queue = set(), {source: (None, None)}, [source]
         while queue:  # breadth first, so each package is reported with its shortest chain
             current = queue.pop(0)
             for name, specifier in packages.get(current, []):
@@ -122,16 +139,16 @@ def analyze(context):
                 path, step = [], current
                 while step is not None:
                     path.append(step)
-                    step = chain[step]
+                    step = chain[step][0]
                 path.reverse()
                 where = root / source
                 first = path[1] if len(path) > 1 else None
                 via = '' if first is None else f" through {' -> '.join(path[1:])}"
-                yield where, import_line(where, specifier if first is None else os.path.splitext(os.path.basename(first))[0]), (
+                yield where, import_line(where, specifier if first is None else chain[first][1]), (
                     f'{source} reaches the infrastructure package {name}{via}: keep it in src/adapters/ behind a port')
-            for following in local.get(current, []):
+            for following, used in local.get(current, []):
                 if following not in chain:
-                    chain[following] = current
+                    chain[following] = (current, used)
                     queue.append(following)
     sources = [relative(root, path) for path in owned_files(context, {'.ts'})]
     sources = [rel for rel in sources if rel.startswith('src/') and not rel.startswith(GENERATED)]

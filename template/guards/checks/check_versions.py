@@ -48,6 +48,16 @@ class RuntimeVersionsTest(unittest.TestCase):
             found = self.repo(Dockerfile=DOCKERFILE + line + '\n')
             self.assertEqual([(path, number) for path, number, _ in found], [('Dockerfile', 6)], line)
 
+    def test_pinned_variant_tags_are_accepted_and_build_arguments_named(self):
+        self.assertEqual(self.repo(Dockerfile=DOCKERFILE.replace('26.13.0-alpine3.23', '26.13.0-bookworm-slim')), [])
+        found = self.repo(Dockerfile=DOCKERFILE + 'FROM node:${NODE}-alpine\n')
+        self.assertIn('build arguments', found[0][2])
+
+    def test_the_pnpm_download_and_check_are_each_required(self):
+        found = self.repo(Dockerfile=DOCKERFILE.replace('https://github.com/pnpm/pnpm/releases/download/v12.27.0/pnpm.tar.gz', 'x'))
+        self.assertEqual(len(found), 1)
+        self.assertIn('download', found[0][2])
+
     def test_files_that_stop_naming_the_versions_are_refused(self):
         self.assertTrue(self.repo(**{'README.md': 'Use the pinned versions.\n'}))
         self.assertTrue(self.repo(Dockerfile='FROM debian\n'))

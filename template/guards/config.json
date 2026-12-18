@@ -76,6 +76,9 @@
       "*.test.mjs",
       "*.test.ts",
       "support/"
+    ],
+    "src/contracts": [
+      "generated/"
     ]
   },
   "_skills_folder": "agent-skills-discoverable rule: where skills for agents working on this repository live, one folder each with a SKILL.md. Default .agent/skills.",

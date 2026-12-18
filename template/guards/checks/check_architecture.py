@@ -70,6 +70,32 @@ class ArchitectureTest(unittest.TestCase):
         self.assertIn(('src/domain/entity.ts', 2), [(path, line) for path, line, _ in found])
         self.assertTrue(any('through src/telemetry.ts' in message for _, _, message in found))
 
+    def test_unresolved_and_scoped_infrastructure_packages_are_refused(self):
+        repository = self.repo({
+            'src/application/migrate.ts': "import { runner } from 'node-pg-migrate';\nexport const m = runner;\n",
+            'src/domain/plugin.ts': "import swagger from '@fastify/swagger';\nexport const p = swagger;\n",
+        })
+        found = self.found(repository)
+        self.assertTrue(any('node-pg-migrate' in m and p == 'src/application/migrate.ts' for p, _, m in found))
+        self.assertTrue(any('@fastify/swagger' in m and p == 'src/domain/plugin.ts' for p, _, m in found))
+
+    def test_a_cycle_of_type_only_imports_is_accepted_and_a_runtime_cycle_is_not(self):
+        repository = self.repo({
+            'src/domain/a.ts': "import type { B } from './b.ts';\nexport interface A { b: B }\n",
+            'src/domain/b.ts': "import type { A } from './a.ts';\nexport interface B { a: A }\n",
+        })
+        self.assertEqual(self.found(repository), [])
+        repository.write({'src/domain/a.ts': "import { b } from './b.ts';\nexport const a = () => b;\n",
+                          'src/domain/b.ts': "import { a } from './a.ts';\nexport const b = () => a;\n"})
+        self.assertTrue(any('no-circular-dependencies' in m for _, _, m in self.found(repository)))
+
+    def test_a_chained_breach_points_at_the_import_not_a_comment(self):
+        repository = self.repo({
+            'src/telemetry.ts': "import { metrics } from '@opentelemetry/api';\nexport const meter = metrics;\n",
+            'src/domain/entity.ts': "// uses telemetry\nimport { meter } from '../telemetry.ts';\nexport const e = meter;\n",
+        })
+        self.assertEqual({line for _, line, _ in self.found(repository)}, {2})
+
     def test_inbound_adapters_calling_outbound_adapters_are_refused(self):
         repository = self.repo({
             'src/adapters/outbound/db.ts': 'export const db = 1;\n',

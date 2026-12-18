@@ -11,18 +11,11 @@ from .kit import Rule, read
 
 # Any FROM line whose image is node (with or without flags or a registry); its tag must be the pinned version.
 NODE_FROM = re.compile(r'^\s*FROM\s+(?:--\S+\s+)*(?:\S+/)?node(?::(?P<tag>[^@\s]+))?(?:@\S+)?(?:\s+AS\s+\S+)?\s*$', re.IGNORECASE)
-NODE_TAG = re.compile(r'(?P<version>\d+\.\d+\.\d+)(?:-[A-Za-z0-9.]+)?')
+NODE_TAG = re.compile(r'(?P<version>\d+\.\d+\.\d+)(?:-[A-Za-z0-9.]+)*')
 PNPM_DOWNLOAD = re.compile(r'pnpm/releases/download/v(?P<version>[^/\s]+)/')
 PNPM_CHECK = re.compile(r'pnpm --version\)" = "(?P<version>[^"]+)"')
 README_NODE = re.compile(r'Node\.js (?P<version>\d+\.\d+\.\d+)')
 README_PNPM = re.compile(r'pnpm (?P<version>\d+\.\d+\.\d+)')
-
-
-def mentions(path, patterns):
-    for number, line in enumerate(read(path).splitlines(), 1):
-        for kind, pattern in patterns:
-            for found in pattern.finditer(line):
-                yield kind, number, found['version']
 
 
 def node_images(dockerfile, node):
@@ -33,7 +26,10 @@ def node_images(dockerfile, node):
             continue
         images += 1
         tag = NODE_TAG.fullmatch(found['tag'] or '')
-        if not tag or tag['version'] != node:
+        if '$' in (found['tag'] or ''):
+            yield dockerfile, number, (f'write the node image tag literally (node:{node}-...): this rule does not read '
+                                       'build arguments')
+        elif not tag or tag['version'] != node:
             yield dockerfile, number, (f'the node base image must be tagged with the exact version {node} '
                                        '(from .nvmrc), not a moving or different tag')
     if not images:
@@ -67,23 +63,26 @@ def checked(context):
     if (root / 'Dockerfile').is_file():
         yield from node_images(root / 'Dockerfile', node)
     checks = (
-        ('Dockerfile', (('pnpm', PNPM_DOWNLOAD), ('pnpm', PNPM_CHECK)), ('pnpm',)),
-        ('README.md', (('node', README_NODE), ('pnpm', README_PNPM)), ('node', 'pnpm')),
+        ('Dockerfile', (('pnpm', 'the pnpm release download', PNPM_DOWNLOAD),
+                        ('pnpm', 'the pnpm --version check', PNPM_CHECK))),
+        ('README.md', (('node', 'the Node.js version', README_NODE), ('pnpm', 'the pnpm version', README_PNPM))),
     )
-    for rel, patterns, required in checks:
+    for rel, patterns in checks:
         path = root / rel
         if not path.is_file():
             yield path, 1, f'{rel} is missing: it must state the pinned versions'
             continue
-        named = set()
-        for kind, number, version in mentions(path, patterns):
-            named.add(kind)
-            if version != expected[kind]:
-                yield path, number, (f'names {kind} {version}, but {owner[kind]} pins {expected[kind]}: '
-                                     f'change the version in {owner[kind]} and here together')
-        for kind in required:
-            if kind not in named:
-                yield path, 1, f'{rel} must name the pinned {kind} version {expected[kind]}'
+        text = read(path).splitlines()
+        for kind, what, pattern in patterns:
+            named = False
+            for number, line in enumerate(text, 1):
+                for found in pattern.finditer(line):
+                    named = True
+                    if found['version'] != expected[kind]:
+                        yield path, number, (f'names {kind} {found["version"]}, but {owner[kind]} pins {expected[kind]}: '
+                                             f'change the version in {owner[kind]} and here together')
+            if not named:
+                yield path, 1, f'{rel} must contain {what}, naming {kind} {expected[kind]}'
 
 
 RULES = (
