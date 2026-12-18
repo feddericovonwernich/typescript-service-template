@@ -4,7 +4,7 @@ import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('./', import.meta.url));
 const generator = join(root, 'generate.mjs');
@@ -43,6 +43,33 @@ test('generates independent services and rejects unsafe inputs and existing dest
     await mkdir(occupied);
     assert.notEqual(run('valid', 'owner', occupied).status, 0);
     assert.notEqual(run('valid', 'owner').status, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('two generated services derive distinct queue identities from their names', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'service-generator-'));
+  const env = {
+    SERVICE_DATABASE_URL: 'postgres://user:secret@db:5432/service',
+    SERVICE_RABBITMQ_URL: 'amqp://user:secret@mq:5672/%2f',
+    SERVICE_RABBITMQ_MANAGEMENT_URL: 'http://user:secret@mq:15672',
+    SERVICE_OTLP_ENDPOINT: 'http://collector:4318',
+  };
+  try {
+    const queues = [];
+    for (const name of ['orders-api', 'billing-api']) {
+      const service = join(dir, name);
+      assert.equal(run(name, 'example-owner', service).status, 0);
+      const { loadConfig } = await import(pathToFileURL(join(service, 'src/config.ts')).href);
+      const { queueNames } = await import(pathToFileURL(join(service, 'src/application/messaging/contract.ts')).href);
+      const { identity } = loadConfig(env);
+      assert.equal(identity, name);
+      queues.push(queueNames(identity));
+    }
+    const [orders, billing] = queues;
+    assert.equal(orders.primary, 'service.orders-api.messages');
+    for (const kind of ['primary', 'retry', 'dead']) assert.notEqual(orders[kind], billing[kind], kind);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

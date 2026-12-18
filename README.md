@@ -1,6 +1,6 @@
 # TypeScript service template
 
-**Status:** generation checks, the central quality gate and the guards run on every pull request; the generation checks and guards run again on pushes to `main`. Image publication last succeeded on 2026-12-07 and currently fails ([#12](https://github.com/feddericovonwernich/typescript-service-template/issues/12)). What is verified, and how, is in [scope and acceptance](docs/ACCEPTANCE.md); open work is in [issues](https://github.com/feddericovonwernich/typescript-service-template/issues).
+**Status:** generation checks, the central quality gate and the guards run on every pull request; the generation checks and guards run again on pushes to `main`. Image publication from `main` last succeeded on 2026-12-18 ([run 50386814372](https://github.com/feddericovonwernich/typescript-service-template/actions/runs/50386814372)). What is verified, and how, is in [scope and acceptance](docs/ACCEPTANCE.md); open work is in [issues](https://github.com/feddericovonwernich/typescript-service-template/issues).
 
 Public GitHub template for standalone TypeScript microservices, one repository per bounded context.
 
@@ -18,6 +18,6 @@ The arguments are the service name, GitHub owner and a destination whose parent 
 
 Generated repositories call [service-workflows](https://github.com/feddericovonwernich/service-workflows) for their PR and local quality gate, manual mutation workflow, and image publishing. Set repository protection to require pull requests and both the `guards` and central quality checks before merging.
 
-Template PRs run the `generator` and `guards` jobs and the central quality gate directly against `template/`; pushes to `main` run `generator` and `guards` again. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
+Template PRs run the `generator` and `guards` jobs, and the central quality gate against a service freshly generated from the PR's commit (install, build, tests, coverage, contracts and security; [ADR-005](docs/decisions/ADR-005-gate-a-generated-service-on-pull-requests.md)); pushes to `main` run `generator` and `guards` again. Pushes to `main` and manual workflow dispatches build and publish that application as the template image without generating a service. Run `node --test generate.test.mjs` to verify generation.
 
 Generated services ship deterministic guards (`python3 guards/run.py`, Python 3.9+): file size, layout, documentation links, hexagonal/DDD architecture boundaries through dependency-cruiser, pinned runtime versions, and the guards' own history. See `template/guards/HISTORY.md`.
