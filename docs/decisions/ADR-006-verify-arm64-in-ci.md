@@ -9,7 +9,7 @@
 ## Options
 - **Drop ARM64.** Remove the arm64 branch and state amd64 only. This is simplest, but generated services lose a platform their developers likely use.
 - **Verify ARM64 once by hand.** This closes the issue, but anything that later breaks only on ARM64 (a package without an arm64 build, a new checksum) would go unnoticed.
-- **Verify on every pull request on GitHub's ARM runner.** `ubuntu-24.04-arm` is free for public repositories. The job builds the image and runs the central `image-smoke` check: real PostgreSQL and RabbitMQ, migrations, readiness. It runs in parallel with the other jobs and adds no wall-clock time beyond the central gate's.
+- **Verify on every pull request on GitHub's ARM runner.** `ubuntu-24.04-arm` is free for public repositories. The job builds the image and runs the central `image-smoke` check: real PostgreSQL and RabbitMQ, migrations, readiness. It runs in parallel with the other jobs; its first run took 44 seconds, against about 5 minutes for the central gate.
 - **Publish multi-architecture images.** That is a change to the central publisher, its Trivy gate and its SBOM, and it serves every language. It belongs in service-workflows if it is ever wanted.
 
 ## Decision
@@ -18,4 +18,4 @@ Keep ARM64 and add the `arm64-image` job to this repository's `quality.yml`, as 
 ## Consequences
 - A change that breaks the ARM64 build or startup fails its pull request.
 - The job depends on GitHub's ARM runners staying free for public repositories. If the repository goes private, or the runners stop being free, revisit this decision rather than letting the check queue forever.
-- Generated services do not get this job. Their `quality.yml` is the template's copy, which calls the central gate only.
+- Generated services do not get this job. Their `quality.yml` is the template's copy, which runs the guards and the central gate.
