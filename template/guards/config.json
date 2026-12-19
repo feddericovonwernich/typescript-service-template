@@ -75,7 +75,12 @@
     "test": [
       "*.test.mjs",
       "*.test.ts",
-      "support/"
+      "support/",
+      "unit/"
+    ],
+    "test/unit": [
+      "*.test.mjs",
+      "*.test.ts"
     ],
     "src/contracts": [
       "generated/"
@@ -98,6 +103,15 @@
         "Dockerfile"
       ],
       "message": "pin Alpine packages with a security floor ('pkg>=1.2.3-r4'), not an exact revision: Alpine drops superseded revisions and the build breaks"
+    },
+    {
+      "id": "no-containers-in-unit-tests",
+      "scope": "tests",
+      "pattern": "testcontainers",
+      "files": [
+        "test/unit/*.test.mjs"
+      ],
+      "message": "test/unit holds the fast tests mutation testing runs for every mutant; a test that needs PostgreSQL or RabbitMQ goes directly in test/"
     }
   ]
 }

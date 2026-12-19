@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { createApp } from "../src/app.ts";
+import { createApp } from "../../src/app.ts";
 import { test, expect } from "vitest";
-import { startTelemetry } from "../src/telemetry.ts";
+import { startTelemetry } from "../../src/telemetry.ts";
 
 test("exports traces and metrics to the configured collector", async () => {
   const paths = [];
@@ -16,9 +16,10 @@ test("exports traces and metrics to the configured collector", async () => {
   await once(server, "listening");
   const address = server.address();
   const sdk = startTelemetry(
-    `http://127.0.0.1:${address.port}`,
+    `http://127.0.0.1:${address.port}/otel`,
     "test-service",
   );
+  let stopped = false;
   try {
     const app = createApp(() => Promise.resolve());
     try {
@@ -28,9 +29,13 @@ test("exports traces and metrics to the configured collector", async () => {
       await app.close();
     }
     await sdk.shutdown();
-    expect(paths).toContain("/v1/traces");
-    expect(paths).toContain("/v1/metrics");
+    stopped = true;
+    // A collector path prefix is kept: the exporters append to it.
+    expect(paths).toContain("/otel/v1/traces");
+    expect(paths).toContain("/otel/v1/metrics");
   } finally {
+    // A failed run must not leave the SDK exporting in the background.
+    if (!stopped) await sdk.shutdown().catch(() => {});
     await new Promise((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
