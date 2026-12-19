@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -121,5 +121,17 @@ test('workflow copies share their triggers and pin the same versions of every ac
     for (const [action, ref] of await pins(join(template, '.github', 'workflows', name))) {
       assert.equal(ours.get(action), ref, `${name}: ${action} differs between .github/ and template/.github/`);
     }
+  }
+});
+
+test('Stryker ignores every tracked link to a directory, which its sandbox copy cannot handle', async () => {
+  const tracked = execFileSync('git', ['ls-files', '-s', '--', '.'], { cwd: template, encoding: 'utf8' })
+    .split('\n').filter((line) => line.startsWith('120000 ')).map((line) => line.split('\t')[1]);
+  const { default: config } = await import(pathToFileURL(join(template, 'stryker.config.mjs')).href);
+  const ignored = config.ignorePatterns ?? [];
+  for (const link of tracked) {
+    if (!(await stat(join(template, link))).isDirectory()) continue;
+    assert.ok(ignored.some((pattern) => link === pattern || link.startsWith(`${pattern}/`)),
+      `${link} links to a directory; add its top folder to ignorePatterns in template/stryker.config.mjs`);
   }
 });
