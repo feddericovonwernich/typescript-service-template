@@ -1,7 +1,10 @@
+from pathlib import Path
 import unittest
 
-from checks.support import Repository, breaches
+from checks.support import Repository, breaches, symlink
 from rules.fakes import RULES
+
+SERVICE = Path(__file__).resolve().parents[2]
 
 RULE = RULES[0]
 CONTRACT = 'export const sql = { readiness: "SELECT 1" };\nconst paths = {};\nexport { paths };\n'
@@ -11,8 +14,10 @@ CONTAINER = 'import {\n  sql,\n  paths as p,\n} from "./contracts/postgres.mjs";
 
 class FakeContractsTest(unittest.TestCase):
     def found(self, files):
-        repository = Repository(dict({'test/contracts/postgres.mjs': CONTRACT}, **files))
+        repository = Repository(dict({'test/contracts/postgres.mjs': CONTRACT, '.gitignore': 'node_modules\n',
+                                      'package.json': '{}'}, **files))
         self.addCleanup(repository.close)
+        symlink(repository.root / 'node_modules', SERVICE / 'node_modules', self)
         return breaches(RULE, repository.context())
 
     def test_a_contract_used_by_a_fake_and_checked_by_a_container_test_is_accepted(self):
@@ -36,6 +41,9 @@ class FakeContractsTest(unittest.TestCase):
                           'const note = \'import { sql, paths } from "./contracts/postgres.mjs"\';\n',
                           'const src = `\nimport { sql, paths } from "./contracts/postgres.mjs";\n`;\n',
                           'import { sql, paths } from "./other/contracts/postgres.mjs";\n',
+                          'import "./contracts/postgres.mjs";\n',
+                          'type C = typeof import("./contracts/postgres.mjs");\n',
+                          'loader.import("./contracts/postgres.mjs");\n',
                           'import { sql, paths } from "../contracts/postgres.mjs";\n'):
             found = self.found({'test/unit/outbox.test.mjs': UNIT, 'test/postgres.test.mjs': container})
             self.assertEqual(len(found), 2, container)
@@ -46,6 +54,21 @@ class FakeContractsTest(unittest.TestCase):
                             'test/unit/other.test.mjs': 'import { x } from "../contracts/postgres-other.mjs";\n'})
         self.assertEqual([(path, line) for path, line, _ in found], [('test/contracts/postgres.mjs', 1)])
         self.assertIn('no fake', found[0][2])
+
+    def test_compact_imports_and_re_exports_are_imports(self):
+        compact = 'import{sql,paths}from"./contracts/postgres.mjs";\n'
+        self.assertEqual(self.found({'test/unit/outbox.test.mjs': UNIT, 'test/postgres.test.mjs': compact}), [])
+        helper = 'export { extra } from "../contracts/postgres.mjs";\n'
+        found = self.found({'test/unit/outbox.test.mjs': UNIT, 'test/support/h.mjs': helper,
+                            'test/postgres.test.mjs': CONTAINER})
+        self.assertIn('imports extra', found[0][2])
+
+    def test_without_the_parser_the_rule_refuses(self):
+        repository = Repository({'test/contracts/postgres.mjs': CONTRACT, 'package.json': '{}'})
+        self.addCleanup(repository.close)
+        found = breaches(RULE, repository.context())
+        self.assertEqual(len(found), 1)
+        self.assertIn('pnpm install', found[0][2])
 
     def test_a_helper_counts_as_a_fake_and_a_nested_test_is_not_a_container_test(self):
         helper = 'import { sql } from "../contracts/postgres.mjs";\nexport const answer = () => sql;\n'
@@ -62,15 +85,17 @@ class FakeContractsTest(unittest.TestCase):
             'test/unit/d.test.mjs': 'run(`insert\n  into t values (1)`);\nrun("DELETE FROM t"); run("truncate t");\n',
             'test/support/e.mjs': 'export const q = "SELECT 1";\n',
             'test/unit/g.test.mjs': 'const g = "src/*";\nconst q = "SELECT id FROM message_outbox";\nconst h = "*/";\n',
-            'test/unit/f.test.mjs': ('test("selects the oldest row, then reads from the outbox", () => {});\n'
-                                     '// select id from t\nconst url = "http://mgmt.test:15672";\n'
-                                     'const pattern = /api\\/"x/;\n'),
+            'test/unit/f.test.mjs': ('test("select the oldest row, then read from the outbox", () => {});\n'
+                                     '// select id from t\nconst url = "http://mgmt.test:15672";\n'),
+            'test/unit/h.test.mjs': ('const a = "INSERT\\nINTO t VALUES (1)";\nif (/^select id from message_outbox/i.test(q)) {}\n'
+                                     'const b = /\\/api\\/queues\\//;\n'),
         })
         self.assertEqual([(path, line) for path, line, _ in found],
                          [('test/support/e.mjs', 1), ('test/unit/a.test.mjs', 3), ('test/unit/a.test.mjs', 4),
                           ('test/unit/b.test.mjs', 1), ('test/unit/b.test.mjs', 2), ('test/unit/c.test.mjs', 1),
                           ('test/unit/d.test.mjs', 1), ('test/unit/d.test.mjs', 3), ('test/unit/d.test.mjs', 3),
-                          ('test/unit/g.test.mjs', 2)])
+                          ('test/unit/g.test.mjs', 2), ('test/unit/h.test.mjs', 1), ('test/unit/h.test.mjs', 2),
+                          ('test/unit/h.test.mjs', 3)])
 
 
 if __name__ == '__main__':
