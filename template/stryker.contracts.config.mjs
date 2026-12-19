@@ -7,7 +7,13 @@
 // `node stryker.contracts.config.mjs --check` then reads the report and fails unless every mutant was
 // killed: Stryker's own score also counts a timed-out mutant as detected and leaves errors out.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +26,24 @@ const inside = (directory, path) => {
   const rest = relative(directory, path);
   return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
 };
+
+// An import as Vite resolves it: the exact file, .js written for .ts and the like, an added extension or
+// an index file. null when nothing exists.
+const SUFFIXES = [".mjs", ".js", ".ts", ".mts", ".cjs", ".cts", ".jsx", ".tsx"];
+function existing(path) {
+  const stem = path.replace(/\.[cm]?[jt]sx?$/, "");
+  const candidates = [
+    path,
+    ...SUFFIXES.map((suffix) => stem + suffix),
+    ...SUFFIXES.map((suffix) => resolve(path, `index${suffix}`)),
+  ];
+  return (
+    candidates.find(
+      (candidate) =>
+        existsSync(candidate) && !statSync(candidate).isDirectory(),
+    ) ?? null
+  );
+}
 
 // The guard's TypeScript import reader (fake-contracts-verified), so both agree on what an import is:
 // each file's runtime imports, resolved to files under test/.
@@ -57,12 +81,16 @@ function contractTests() {
     .flatMap((file) => direct.get(file))
     .filter((target) => !inside(contracts, target));
   while (helpers.length) {
-    const fresh = [...new Set(helpers)].filter(
-      (file) =>
-        !seen.has(file) &&
-        inside(resolve(root, "test"), file) &&
-        existsSync(file),
-    );
+    const fresh = [];
+    for (const target of new Set(helpers)) {
+      if (!inside(resolve(root, "test"), target)) continue;
+      const file = existing(target);
+      if (file === null)
+        throw new Error(
+          `cannot resolve ${relative(root, target)}, imported by a contract container test or its helpers`,
+        );
+      if (!seen.has(file) && !fresh.includes(file)) fresh.push(file);
+    }
     fresh.forEach((file) => seen.add(file));
     const found = imports(fresh);
     for (const [file, targets] of found)
