@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { RabbitMQContainer } from "@testcontainers/rabbitmq";
 import amqp from "amqplib";
 import { expect, test } from "vitest";
+import {
+  verifyBrokerIdentity,
+  verifyRetryPolicy,
+} from "../src/adapters/inbound/messaging/policy.ts";
 import { declareTopology } from "../src/adapters/outbound/rabbitmq/messaging.ts";
 import { queueNames } from "../src/application/messaging/contract.ts";
 import {
@@ -78,6 +82,9 @@ test("a real broker's management API answers what the fakes assume", async () =>
     // The fixture identifies this connection by name and vhost (a fake finds it that way).
     expect(own[0]).not.toMatchObject(connection(`${name}-other`));
     expect(own[0]).not.toMatchObject(connection(name, "/other"));
+    // The service's own checks accept this broker (each fails if a fixture above is wrong).
+    const managementUrl = `http://parity:test-password@${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`;
+    await verifyBrokerIdentity(managementUrl, name, "/");
 
     // Exactly one entry matches each list fixture, so a fixture cannot match any entry.
     const matching = (list, fixture) =>
@@ -100,6 +107,8 @@ test("a real broker's management API answers what the fakes assume", async () =>
       retryQueueArguments("another.primary"),
     );
     expect(retry).not.toMatchObject(retryQueue("another.primary"));
+    // The policy applied from retryPolicyDefinition passes the service's own retry-policy check.
+    await verifyRetryPolicy(managementUrl, "/", "parity");
 
     const bindings = await get(paths.bindings("/", queues.primary));
     expect(

@@ -32,7 +32,7 @@ Option 3.
 
 ## Update (2026-12-19)
 
-[ADR-011](ADR-011-mutation-test-the-fake-contracts.md) mutation-tests the contracts against the container tests on every PR, so a contract value that a container test imports but does not check now fails. It found nine such values when it was introduced.
+[ADR-011](ADR-011-mutation-test-the-fake-contracts.md) mutation-tests the contracts against the container tests on every PR, so a contract value that a container test imports but does not check now fails (for the changes Stryker makes). It found nine such values when it was introduced.
 
 ## Consequences
 

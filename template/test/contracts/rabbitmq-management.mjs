@@ -23,8 +23,6 @@ export const streamQueueFlag = { name: "stream_queue", state: "enabled" };
 export const retryPolicyDefinition = {
   "dead-letter-strategy": "at-least-once",
   overflow: "reject-publish",
-  // Stryker disable next-line StringLiteral: the container test writes this value and reads it back, and the
-  // retry queue's own x-dead-letter-exchange argument overrides it, so no broker answer depends on it.
   "dead-letter-exchange": "",
 };
 
