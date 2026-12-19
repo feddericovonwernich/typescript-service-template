@@ -125,12 +125,20 @@ test('workflow copies share their triggers and pin the same versions of every ac
 });
 
 test('Stryker ignores every tracked link to a directory, which its sandbox copy cannot handle', async () => {
-  const tracked = execFileSync('git', ['ls-files', '-s', '--', '.'], { cwd: template, encoding: 'utf8' })
-    .split('\n').filter((line) => line.startsWith('120000 ')).map((line) => line.split('\t')[1]);
+  // NUL-delimited, so Git never quotes paths with special or non-ASCII characters.
+  const tracked = execFileSync('git', ['ls-files', '-sz', '--', '.'], { cwd: template, encoding: 'utf8' })
+    .split('\0').filter((entry) => entry.startsWith('120000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
   const { default: config } = await import(pathToFileURL(join(template, 'stryker.config.mjs')).href);
+  // Patterns are expected to be plain top-level folder names. Stryker reads them
+  // gitignore-style, so a negated (!) pattern would need a stricter check here.
   const ignored = config.ignorePatterns ?? [];
+  assert.ok(ignored.every((pattern) => !/[!*?[\\]/.test(pattern) && !pattern.includes('/')), 'ignorePatterns must be plain top-level folder names');
   for (const link of tracked) {
-    if (!(await stat(join(template, link))).isDirectory()) continue;
+    const target = await stat(join(template, link)).catch((error) => {
+      if (error.code === 'ENOENT') assert.fail(`${link} is a broken link`);
+      throw error;
+    });
+    if (!target.isDirectory()) continue;
     assert.ok(ignored.some((pattern) => link === pattern || link.startsWith(`${pattern}/`)),
       `${link} links to a directory; add its top folder to ignorePatterns in template/stryker.config.mjs`);
   }
