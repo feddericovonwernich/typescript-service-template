@@ -30,6 +30,10 @@ Option 3.
 - The guard `fake-contracts-verified` refuses a contract module that no fake imports, and any name a fake imports from it that no container test directly in `test/` imports. Fakes are the tests in `test/unit/` and helpers elsewhere in `test/`. It reads tests with the service's own TypeScript parser (`template/guards/rules/js_facts.mjs`), so only runtime imports count (declarations, `import()`, `require()` and re-exports; not comments, strings or type-only imports), with paths resolved against the importing file. The guard also refuses SQL (in any case, escapes decoded) and `api/` paths in any string, template or regular-expression literal in a fake, except test titles. Review showed that regular expressions and then a hand-written lexer kept missing cases, so the parser replaced both. Negative cases override a contract's healthy answer; deliberately malformed answers may stay inline.
 - The two tests in `postgres-messaging` that started no container are removed. `test/unit/messaging-contract.test.mjs` already covers what they checked.
 
+## Update (2026-12-19)
+
+[ADR-011](ADR-011-mutation-test-the-fake-contracts.md) mutation-tests the contracts against the container tests on every PR, so a contract value that a container test imports but does not check now fails (for the changes Stryker makes). It found nine such values when it was introduced.
+
 ## Consequences
 
 - Changing an SQL statement or reading a new management field means changing the contract module, and a container test checks it against the real service.

@@ -55,6 +55,28 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
 
+  contract-mutation:
+    # Changes each value in template/test/contracts/ in turn; a container test must fail for every change (ADR-011).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: template
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: template/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: template/.nvmrc
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run test:contract-mutation
+
   arm64-image:
     # Published images are amd64; this proves the Dockerfile builds and the service reaches readiness
     # with PostgreSQL and RabbitMQ on ARM64, for anyone building it there (ADR-006).

@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { RabbitMQContainer } from "@testcontainers/rabbitmq";
 import amqp from "amqplib";
 import { expect, test } from "vitest";
+import {
+  verifyBrokerIdentity,
+  verifyRetryPolicy,
+} from "../src/adapters/inbound/messaging/policy.ts";
 import { declareTopology } from "../src/adapters/outbound/rabbitmq/messaging.ts";
 import { queueNames } from "../src/application/messaging/contract.ts";
 import {
@@ -75,10 +79,21 @@ test("a real broker's management API answers what the fakes assume", async () =>
     );
     expect(own).toHaveLength(1);
     expect(own[0]).toMatchObject(connection(name));
+    // The fixture identifies this connection by name and vhost (a fake finds it that way).
+    expect(own[0]).not.toMatchObject(connection(`${name}-other`));
+    expect(own[0]).not.toMatchObject(connection(name, "/other"));
+    // The service's own checks accept this broker (each fails if a fixture above is wrong).
+    const managementUrl = `http://parity:test-password@${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`;
+    await verifyBrokerIdentity(managementUrl, name, "/");
 
-    expect(await get(paths.featureFlags)).toContainEqual(
-      expect.objectContaining(streamQueueFlag),
-    );
+    // Exactly one entry matches each list fixture, so a fixture cannot match any entry.
+    const matching = (list, fixture) =>
+      list.filter((entry) =>
+        expect.objectContaining(fixture).asymmetricMatch(entry),
+      );
+    expect(
+      matching(await get(paths.featureFlags), streamQueueFlag),
+    ).toHaveLength(1);
 
     const retry = await eventually(
       paths.queue("/", queues.retry),
@@ -87,11 +102,19 @@ test("a real broker's management API answers what the fakes assume", async () =>
     );
     expect(retry.arguments).toMatchObject(retryQueueArguments(queues.primary));
     expect(retry).toMatchObject(retryQueue(queues.primary));
+    // ...and they describe this retry queue, not any queue.
+    expect(retry.arguments).not.toMatchObject(
+      retryQueueArguments("another.primary"),
+    );
+    expect(retry).not.toMatchObject(retryQueue("another.primary"));
+    // The policy applied from retryPolicyDefinition passes the service's own retry-policy check.
+    await verifyRetryPolicy(managementUrl, "/", "parity");
 
     const bindings = await get(paths.bindings("/", queues.primary));
-    expect(bindings).toContainEqual(
-      expect.objectContaining(defaultExchangeBinding(queues.primary)),
-    );
+    expect(
+      matching(bindings, defaultExchangeBinding(queues.primary)),
+    ).toHaveLength(1);
+    expect(matching(bindings, binding("order.created"))).toHaveLength(1);
     expect(
       bindings.filter((entry) => entry.source === "service.events"),
     ).toEqual([expect.objectContaining(binding("order.created"))]);

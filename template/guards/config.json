@@ -34,6 +34,7 @@
       "package.json",
       "pnpm-lock.yaml",
       "stryker.config.mjs",
+      "stryker.contracts.config.mjs",
       "tsconfig.json",
       "vitest.config.ts",
       "docs/",

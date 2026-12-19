@@ -18,6 +18,7 @@
     "test": "pnpm run proto:generate && vitest run",
     "test:coverage": "pnpm run proto:generate && vitest run --coverage",
     "test:mutation": "pnpm run proto:generate && stryker run",
+    "test:contract-mutation": "pnpm run proto:generate && stryker run stryker.contracts.config.mjs && node stryker.contracts.config.mjs --check",
     "start": "node dist/main.js"
   },
   "dependencies": {

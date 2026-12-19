@@ -23,6 +23,7 @@ test("outbox and inbox follow domain transaction boundaries and recover failed d
     );
     // Every statement the fast tests expect the adapters to send is valid
     // against the migrated schema (PREPARE resolves tables, columns and types).
+    expect(Object.keys(sql).length).toBeGreaterThan(0);
     for (const [name, text] of Object.entries(sql)) {
       await pool.query(`PREPARE parity_${name} AS ${text}`);
       await pool.query(`DEALLOCATE parity_${name}`);
