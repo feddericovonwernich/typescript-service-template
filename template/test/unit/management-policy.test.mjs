@@ -10,8 +10,7 @@ import {
   connection,
   defaultExchangeBinding,
   paths,
-  retryPolicyDefinition,
-  retryQueueArguments,
+  retryQueue as healthyRetryQueue,
   streamQueueFlag,
 } from "../contracts/rabbitmq-management.mjs";
 
@@ -130,9 +129,12 @@ test("identity check waits at most 15 seconds for the connection", async () => {
   expect(calls).toHaveLength(2);
 });
 
-const queueArguments = retryQueueArguments(primary);
-const retryPolicy = retryPolicyDefinition;
+// The healthy answer comes from the checked contract; overrides make the negative cases.
+const healthy = healthyRetryQueue(primary);
+const queueArguments = healthy.arguments;
+const retryPolicy = healthy.effective_policy_definition;
 const retryQueue = (args = {}, policy = {}) => ({
+  ...healthy,
   arguments: { ...queueArguments, ...args },
   effective_policy_definition: { ...retryPolicy, ...policy },
 });

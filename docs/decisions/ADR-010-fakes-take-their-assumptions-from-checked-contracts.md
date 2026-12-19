@@ -27,7 +27,7 @@ Option 3.
 
 - `test/contracts/postgres.mjs` holds the adapter's SQL. `test/postgres-messaging.test.mjs` runs `PREPARE` on each statement against the migrated schema, which resolves tables, columns and types.
 - `test/contracts/rabbitmq-management.mjs` holds the management paths and the parts of each answer the adapters read. `test/rabbitmq-management.test.mjs` declares the topology on a real broker, applies the retry policy from the same module, and checks that each real answer contains the fixture.
-- The guard `fake-contracts-verified` refuses a contract module that no test in `test/unit/` imports, or that no container test directly in `test/` imports. It also refuses SQL statements or `/api/` paths written inline in `test/unit/`. Deliberately malformed responses for negative cases may stay inline.
+- The guard `fake-contracts-verified` refuses a contract module that no fake imports, and any export of it that no container test directly in `test/` imports. Fakes are the tests in `test/unit/` and helpers elsewhere in `test/`. It reads real `import` statements, with comments removed and paths resolved against the importing file. It also refuses SQL statements (in any case, also across lines of one literal) and `api/` paths written inline in fakes. Negative cases override a contract's healthy answer; deliberately malformed answers may stay inline.
 - The two tests in `postgres-messaging` that started no container are removed. `test/unit/messaging-contract.test.mjs` already covers what they checked.
 
 ## Consequences
@@ -35,4 +35,5 @@ Option 3.
 - Changing an SQL statement or reading a new management field means changing the contract module, and a container test checks it against the real service.
 - Proved locally: a wrong column in the SQL contract, or a wrong feature-flag state in the management contract, fails the container tests. Each fake and container test passes with the correct contracts.
 - `rabbitmq-management` starts one more broker in the PR gate, about 15 seconds.
+- The guard is lexical. It cannot tell whether a container test asserts what it imports, or catch a healthy answer invented inline without a path or SQL, or SQL assembled from pieces. Review covers those; its history entry lists them.
 - Not covered: other behaviour the fakes stand in for, such as amqplib channel semantics and `pg` pool behaviour. The container tests still exercise those, and the central gate requires them to cover the adapters.

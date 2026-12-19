@@ -11,6 +11,7 @@ import {
   paths,
   retryPolicyDefinition,
   retryQueue,
+  retryQueueArguments,
   streamQueueFlag,
 } from "./contracts/rabbitmq-management.mjs";
 
@@ -84,6 +85,7 @@ test("a real broker's management API answers what the fakes assume", async () =>
       (queue) =>
         Object.keys(queue.effective_policy_definition ?? {}).length > 0,
     );
+    expect(retry.arguments).toMatchObject(retryQueueArguments(queues.primary));
     expect(retry).toMatchObject(retryQueue(queues.primary));
 
     const bindings = await get(paths.bindings("/", queues.primary));
