@@ -84,6 +84,8 @@ try {
   const migrate = (options = {}) => migrateLegacyQueues({ connection, managementUrl: management, target: orders, soleLegacyService: true,
     verifyBroker: () => verifyBrokerIdentity(management, connectionName, '/'), statisticsIntervalMs: 0, ...options });
   await assert.rejects(migrate({ verifyBroker: undefined }), /verifyBroker/);
+  // Statistics for another virtual host do not exist; the run must not read that as "no deliveries".
+  await assert.rejects(migrate({ vhost: 'elsewhere' }), /no management statistics for service\.messages/);
   await assert.rejects(migrate({ soleLegacyService: undefined }), /exactly one legacy service/);
   await assert.rejects(migrate({ target: queueNames('nobody') }), /does not exist/);
   // A registered consumer, and a basic.get delivery not yet acknowledged (how the legacy consumer worked).
@@ -94,7 +96,7 @@ try {
   await lingering.close();
   const getter = await connection.createChannel();
   assert.ok(await getter.get(LEGACY_QUEUES.dead, { noAck: false }));
-  await assert.rejects(migrate({ statisticsIntervalMs: 6000 }), /unacknowledged/); // the broker's default interval is 5 s
+  await assert.rejects(migrate({ statisticsIntervalMs: 6000 }), /consumers or unacknowledged deliveries; stop the legacy service/); // the broker's default interval is 5 s
   await getter.close(); // closing requeues the delivery; let the statistics catch up
   await new Promise((resolve) => setTimeout(resolve, 6000));
   // Messages the current services would misread stop the run where they are; an operator resolves them.
