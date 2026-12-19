@@ -64,20 +64,24 @@ test("runs the service with telemetry until a signal stops it", async () => {
     calls.log = [];
     vi.resetModules();
     const done = main();
-    await vi.waitFor(() => expect(calls.run).toBeDefined());
-    const [config, stop] = calls.run;
-    expect(calls.env).toBe(process.env);
-    expect(calls.telemetry).toEqual(["http://otel.test:4318", "orders-api"]);
-    expect(config).toEqual({
-      otlpEndpoint: "http://otel.test:4318",
-      identity: "orders-api",
-    });
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(stop.aborted).toBe(false);
-    process.emit(signal);
-    expect(stop.aborted).toBe(true);
-    release();
-    await done;
+    try {
+      await vi.waitFor(() => expect(calls.run).toBeDefined());
+      const [config, stop] = calls.run;
+      expect(calls.env).toBe(process.env);
+      expect(calls.telemetry).toEqual(["http://otel.test:4318", "orders-api"]);
+      expect(config).toEqual({
+        otlpEndpoint: "http://otel.test:4318",
+        identity: "orders-api",
+      });
+      await vi.waitFor(() => expect(release).toBeDefined());
+      expect(stop.aborted).toBe(false);
+      process.emit(signal);
+      expect(stop.aborted).toBe(true);
+    } finally {
+      // Settle main() even when an assertion above fails.
+      release?.();
+      await done.catch(() => {});
+    }
     expect(calls.log).toEqual(["run", "shutdown"]);
     expect(process.exitCode).toBeUndefined();
     calls.run = undefined;

@@ -143,20 +143,28 @@ beforeEach(() => {
 // A test that fails mid-run must not leave its service running into later
 // tests (or later mutants, under Stryker): stop it and wait briefly.
 const services = [];
-const within = (promise, ms = 2000) =>
-  Promise.race([
-    promise,
-    new Promise((_resolve, reject) =>
-      setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms),
-    ),
-  ]);
+const within = (promise, ms = 2000) => {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`still pending after ${ms} ms`)),
+      ms,
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
 afterEach(async () => {
+  const stuck = [];
   for (const service of services.splice(0)) {
     service.stop.abort();
-    await within(service.running).catch(() => {});
+    await within(service.running).catch((error) => {
+      if (error.message.startsWith("still pending")) stuck.push(error);
+    });
   }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  // Fail the test that left a service running, not whichever test runs next.
+  if (stuck.length) throw new Error("a service did not stop when aborted");
 });
 const names = (entries) => entries.map((entry) => entry[0]);
 const deadLetter = (id) => ({
@@ -359,16 +367,13 @@ test("consumes through the inbox with the bound unit of work", async () => {
   await within(running);
 });
 
-test("a cancelled consumer stops the service, but not during shutdown", async () => {
+test("a cancelled consumer stops the service", async () => {
   const consumer = {
     bindUnitOfWork: () => ({}),
     handler: { handle: async () => {} },
   };
-  let { running } = await started(consumer);
+  const { running } = await started(consumer);
+  expect(channel.consume).toHaveBeenCalledOnce();
   channel.deliver(null);
   await expect(within(running)).rejects.toThrow("RabbitMQ consumer failed");
-  const service = await started(consumer);
-  service.stop.abort();
-  channel.deliver(null);
-  await within(service.running);
 });

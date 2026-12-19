@@ -7,7 +7,7 @@
 
 Issue [#14](https://github.com/feddericovonwernich/typescript-service-template/issues/14) asked for a real run of the manual mutation workflow. Once [#28](https://github.com/feddericovonwernich/typescript-service-template/pull/28) let Stryker start, the first full run showed two problems with the same cause:
 
-- **Time.** The template had 8 tests, and the ones that cover the messaging code start PostgreSQL and RabbitMQ through Testcontainers. Stryker reruns covering tests for every mutant, so 982 mutants took 36 minutes locally on 23 parallel test runners. A GitHub runner gives about 3, and CI run 50417052021 was cancelled after nearly three hours with no result.
+- **Time.** The template had 9 tests in 6 files, and the ones that cover the messaging code start PostgreSQL and RabbitMQ through Testcontainers. Stryker reruns covering tests for every mutant, so 982 mutants took 36 minutes locally on 23 parallel test runners. A GitHub runner gives about 3, and CI run 50417052021 was cancelled after nearly three hours with no result.
 - **Score.** It scored 66.29% against the 80% threshold. A few end-to-end journeys could not tell apart most of the decisions in the retry policy checks, the consumer, the publisher and the HTTP app.
 
 The central gate (service-workflows' `mutation_ok`) refuses a mutation report that leaves out any production source file. A service therefore cannot shrink what is mutated to pass.
@@ -16,7 +16,7 @@ The central gate (service-workflows' `mutation_ok`) refuses a mutation report th
 
 1. **Mutate against all tests and give the job hours.** This keeps the container tests, but it is slow and the score stays at 66%.
 2. **Exclude the wiring files (`main.ts`, `startup.ts`, `telemetry.ts`) from mutation.** The central gate refuses such a report, and weakening that check would let any service hide code from the gate.
-3. **Write fast tests that use fakes in `test/unit/` and run mutation only against them.** Every file is still mutated. The container tests keep running in the PR quality gate, where line coverage and the Postgres/RabbitMQ integration checks are enforced.
+3. **Write fast tests that use fakes in `test/unit/` and run mutation only against them.** Every file is still mutated. The container tests keep running in the PR quality gate.
 
 ## Decision
 
@@ -33,4 +33,5 @@ Option 3.
 - **Leaks fail fast:** tests in `test/unit/` stop anything they start, even when they fail. A service, SDK or polling loop left running by one mutant's run made later, unrelated mutants time out, and each timeout restarts a Stryker test runner. One such run took 63 minutes.
 - **What mutation now measures:** whether the fast tests catch bugs. Behaviour that only a real broker or database shows, such as the broker's own retry policy, is checked by the container tests in the PR gate, not by mutation.
 - **New production code** needs a test in `test/unit/`, or the mutation score falls. The guidance in `template/AGENTS.md` says so.
-- **CI timing:** the central mutation workflow gets an explicit job timeout in service-workflows, so a run that grows too slow fails within that time instead of running for six hours.
+- **The PR gate leans less on the container tests.** The fast tests alone give about 99% line coverage, so the gate's 80% line-coverage threshold no longer needs any container test. What still needs them is the central `integration_ok` check, and that only asks for one passing assertion in a test file named for Postgres and one named for RabbitMQ. Some contracts are defined by the fakes themselves (management API shapes, the exact SQL, retry-policy fields), and only the container tests check them against real services. A stronger central integration check is tracked in [service-workflows#31](https://github.com/feddericovonwernich/service-workflows/issues/31). Until then, keep the container tests substantive: reviewers should refuse a change that thins them.
+- **CI timing:** dispatched run 50470194101 passed in 8 minutes (6 in the mutation gate): 851 of 982 detected, 86.66%. [service-workflows#32](https://github.com/feddericovonwernich/service-workflows/pull/32) stops the central mutation job after 30 minutes, so a run that hangs or regresses fails within half an hour instead of running for six.

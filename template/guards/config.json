@@ -109,7 +109,7 @@
       "scope": "tests",
       "pattern": "testcontainers",
       "files": [
-        "test/unit/*.test.mjs"
+        "test/unit/*"
       ],
       "message": "test/unit holds the fast tests mutation testing runs for every mutant; a test that needs PostgreSQL or RabbitMQ goes directly in test/"
     }

@@ -12,15 +12,16 @@ test("exports traces and metrics to the configured collector", async () => {
     response.writeHead(200, { "content-type": "application/json" });
     response.end("{}");
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  const sdk = startTelemetry(
-    `http://127.0.0.1:${address.port}/otel`,
-    "test-service",
-  );
+  let sdk;
   let stopped = false;
   try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    sdk = startTelemetry(
+      `http://127.0.0.1:${address.port}/otel`,
+      "test-service",
+    );
     const app = createApp(() => Promise.resolve());
     try {
       const response = await app.inject({ method: "GET", url: "/health/live" });
@@ -34,10 +35,12 @@ test("exports traces and metrics to the configured collector", async () => {
     expect(paths).toContain("/otel/v1/traces");
     expect(paths).toContain("/otel/v1/metrics");
   } finally {
-    // A failed run must not leave the SDK exporting in the background.
-    if (!stopped) await sdk.shutdown().catch(() => {});
-    await new Promise((resolve, reject) =>
-      server.close((error) => (error ? reject(error) : resolve())),
-    );
+    // A failed run must not leave the SDK exporting or the collector listening.
+    if (!stopped) await Promise.resolve(sdk?.shutdown()).catch(() => {});
+    if (server.listening) {
+      await new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   }
 });
