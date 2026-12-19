@@ -2,8 +2,10 @@
 // topology (docs/MESSAGING-CONTRACT.md, ADR-008). Each step refuses rather than
 // guess. A legacy message is acknowledged only after the broker confirms and
 // routes its copy, which keeps the ID, type, bytes and other properties.
-// Header values stay equal but are re-encoded by amqplib: integer widths can
-// shrink, and long strings must be UTF-8.
+// Legacy services set only x-service-retry-count; the broker adds x-death
+// records when the legacy retry queue expires a message. The copy keeps the
+// retry count (as an integer, possibly re-encoded narrower) and drops the
+// broker's death records; any other header stops the run.
 
 export const LEGACY_QUEUES = Object.freeze({
   primary: 'service.messages',
@@ -13,6 +15,18 @@ export const LEGACY_QUEUES = Object.freeze({
 
 const PROPERTIES = ['contentType', 'contentEncoding', 'headers', 'deliveryMode', 'priority', 'correlationId',
   'replyTo', 'expiration', 'messageId', 'timestamp', 'type', 'userId', 'appId'];
+
+const BROKER_DEATH_HEADERS = new Set(['x-death', 'x-first-death-exchange', 'x-first-death-queue', 'x-first-death-reason',
+  'x-last-death-exchange', 'x-last-death-queue', 'x-last-death-reason']);
+
+function headerProblem(headers = {}) {
+  for (const [key, value] of Object.entries(headers)) {
+    if (BROKER_DEATH_HEADERS.has(key)) continue;
+    if (key === 'x-service-retry-count' && Number.isInteger(value) && value >= 0 && value <= 255) continue;
+    return `unsupported header ${key}`;
+  }
+  return undefined;
+}
 
 // The current Rust and TypeScript envelope rules.
 export function envelopeProblem(id, type) {
@@ -70,9 +84,12 @@ export async function checkLegacyOutbox({ pool, managementUrl, vhost = '/' }) {
  * every legacy service on the virtual host and record no owner, so the caller
  * must confirm that exactly one legacy service used them (soleLegacyService).
  */
-export async function migrateLegacyQueues({ connection, managementUrl, vhost = '/', target, soleLegacyService, statisticsIntervalMs = 5000 }) {
+export async function migrateLegacyQueues({ connection, managementUrl, vhost = '/', target, soleLegacyService, verifyBroker, statisticsIntervalMs = 5000 }) {
   if (soleLegacyService !== true)
     throw new Error('confirm that exactly one legacy service used this virtual host (soleLegacyService: true); otherwise resolve ownership by hand');
+  // The quiescence check trusts management statistics, so they must describe this broker and virtual host.
+  if (typeof verifyBroker !== 'function') throw new Error('verifyBroker must check that managementUrl serves the AMQP connection\'s broker');
+  await verifyBroker();
   const get = managementRequest(managementUrl);
   const probe = async (queue) => {
     const channel = await connection.createChannel();
@@ -90,7 +107,8 @@ export async function migrateLegacyQueues({ connection, managementUrl, vhost = '
     const state = await probe(queue);
     if (!state) return undefined;
     const stats = await get(`/api/queues/${encodeURIComponent(vhost)}/${encodeURIComponent(queue)}`);
-    const unacknowledged = stats?.messages_unacknowledged ?? 0;
+    const unacknowledged = stats?.messages_unacknowledged;
+    if (!Number.isInteger(unacknowledged)) throw new Error(`no management statistics for ${queue}; cannot check for unacknowledged deliveries`);
     if (state.consumerCount > 0 || unacknowledged > 0)
       throw new Error(`${queue} still has consumers or unacknowledged deliveries; stop the legacy service first`);
     return state;
@@ -116,13 +134,14 @@ export async function migrateLegacyQueues({ connection, managementUrl, vhost = '
     for (let message; (message = await channel.get(from, { noAck: false })); count++) {
       const { messageId, type, headers } = message.properties;
       const problem = (headers && ('CC' in headers || 'BCC' in headers) && 'sender-selected routing headers (CC/BCC)')
-        || (checkEnvelope && envelopeProblem(messageId, type));
+        || headerProblem(headers) || (checkEnvelope && envelopeProblem(messageId, type));
       if (problem) {
         channel.nack(message, false, true);
         throw new Error(`${from} holds a message with ${problem}; resolve it by hand`);
       }
       const properties = Object.fromEntries(PROPERTIES.filter((key) => message.properties[key] !== undefined)
         .map((key) => [key, message.properties[key]]));
+      if (headers) properties.headers = Object.fromEntries(Object.entries(headers).filter(([key]) => !BROKER_DEATH_HEADERS.has(key)));
       try {
         await publishConfirmed(channel, to, message.content, properties);
       } catch (error) {
@@ -156,7 +175,10 @@ export async function migrateLegacyQueues({ connection, managementUrl, vhost = '
     }
     return { moved, retired };
   } catch (error) {
-    throw channelError ?? error;
+    // Report what this run already moved; running again continues from there.
+    const failure = channelError ?? error;
+    failure.moved = moved;
+    throw failure;
   } finally {
     await channel.close().catch(() => {});
   }

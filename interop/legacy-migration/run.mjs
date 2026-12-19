@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { checkLegacyOutbox, migrateLegacyQueues, LEGACY_QUEUES } from './migrate.mjs';
 
@@ -13,7 +14,7 @@ const amqp = require('amqplib');
 const pg = require('pg');
 const load = (name) => import(pathToFileURL(path.join(ts, 'dist', name)).href);
 const { declareTopology, publishConfirmed } = await load('adapters/outbound/rabbitmq/messaging.js');
-const { verifyNoExtraBindings } = await load('adapters/inbound/messaging/policy.js');
+const { verifyNoExtraBindings, verifyBrokerIdentity } = await load('adapters/inbound/messaging/policy.js');
 const { queueNames } = await load('application/messaging/contract.js');
 
 const payload = (id) => Buffer.concat([Buffer.from([0, 128, 255]), Buffer.from(id)]);
@@ -56,7 +57,8 @@ try {
 
   // 1. The legacy service runs, leaves state behind, and stops.
   await runRust(legacyRust, 'legacy_state', 'legacy', env);
-  connection = await amqp.connect(env.MIGRATION_AMQP);
+  const connectionName = randomUUID();
+  connection = await amqp.connect(env.MIGRATION_AMQP, { clientProperties: { connection_name: connectionName } });
   channel = await connection.createConfirmChannel();
   const pendingBefore = (await pool.query("SELECT message_id FROM outbox_messages WHERE state = 'pending' ORDER BY message_id")).rows.map((row) => row.message_id);
   assert.deepEqual(pendingBefore, ['pending-1', 'pending-2', 'pending-3']);
@@ -79,7 +81,9 @@ try {
   // 4. Legacy queues.
   const orders = queueNames('orders');
   // No legacy client is connected in this harness, so most runs skip the wait for fresh statistics.
-  const migrate = (options = {}) => migrateLegacyQueues({ connection, managementUrl: management, target: orders, soleLegacyService: true, statisticsIntervalMs: 0, ...options });
+  const migrate = (options = {}) => migrateLegacyQueues({ connection, managementUrl: management, target: orders, soleLegacyService: true,
+    verifyBroker: () => verifyBrokerIdentity(management, connectionName, '/'), statisticsIntervalMs: 0, ...options });
+  await assert.rejects(migrate({ verifyBroker: undefined }), /verifyBroker/);
   await assert.rejects(migrate({ soleLegacyService: undefined }), /exactly one legacy service/);
   await assert.rejects(migrate({ target: queueNames('nobody') }), /does not exist/);
   // A registered consumer, and a basic.get delivery not yet acknowledged (how the legacy consumer worked).
@@ -100,9 +104,10 @@ try {
     [undefined, 'orders.created', {}, /invalid message ID/],
     ['wildcard', 'orders.*', {}, /invalid event type/],
     ['copied', 'orders.created', { CC: ['no-such-queue'] }, /CC\/BCC/],
+    ['traced', 'orders.created', { trace: 'x' }, /unsupported header trace/],
   ]) {
     await legacyPublish(LEGACY_QUEUES.primary, id, type, headers);
-    await assert.rejects(migrate(), refusal);
+    await assert.rejects(migrate(), (error) => refusal.test(error.message) && Array.isArray(error.moved));
     const left = await drain(channel, LEGACY_QUEUES.primary);
     assert.deepEqual(left.map((m) => m.properties.messageId), [id], 'only the refused message is left, and it is resolved by hand');
   }
@@ -132,7 +137,8 @@ try {
   }
 
   // 5. The new service starts: it dispatches the legacy outbox rows and consumes its migrated queue.
-  await pool.query('CREATE TABLE migration_effects (id text PRIMARY KEY, topic text NOT NULL)');
+  // No key, so a duplicate effect shows up instead of failing the handler into a retry.
+  await pool.query('CREATE TABLE migration_effects (id text NOT NULL, topic text NOT NULL)');
   await runRust(rust, 'current', 'run', env);
   const effects = (await pool.query('SELECT id, topic FROM migration_effects ORDER BY id')).rows;
   // queued-1 arrives twice (moved, and republished from its pending row); the inbox applies it once.
@@ -152,6 +158,7 @@ try {
   assert.deepEqual(audit.map((m) => [m.properties.messageId, m.content]), [['pending-3', payload('pending-3')]]);
   assert.equal((await peek(channel, orders.dead)).length, 2, 'dead letters stay for inspection');
   assert.equal((await drain(channel, orders.primary)).length, 0);
+  assert.equal((await drain(channel, orders.retry)).length, 0, 'nothing failed into retry');
   console.log('Legacy Rust queue and outbox migration passed');
 } finally {
   if (channel) await channel.close().catch(() => {});

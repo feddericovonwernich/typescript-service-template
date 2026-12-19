@@ -14,7 +14,7 @@ The shared contract replaces the queues with the `service.events` exchange and p
 
 The state comes in two kinds:
 - **Messages in the legacy queues** were already dispatched to whichever legacy consumer took them.
-- **Pending outbox rows** were not. The current Rust template keeps the same `outbox_messages` table (its migration file is unchanged since `6d0a315`), so it publishes them to `service.events` by topic as soon as it starts.
+- **Pending outbox rows** are rows whose publication was never committed as sent. Usually that means they were never published. But a legacy crash between publishing and committing can leave a row that is both queued and pending. The current Rust template keeps the same `outbox_messages` table (its migration file is unchanged since `6d0a315`), so it publishes them to `service.events` by topic as soon as it starts.
 
 ## Options
 - **Queued messages:**
@@ -26,11 +26,11 @@ The state comes in two kinds:
 
 ## Decision
 - **Queued messages** move to the confirmed owner's queues: primary and retry messages to `service.<identity>.messages`, dead letters to `service.<identity>.messages.dead`. The caller must confirm with `soleLegacyService: true` that exactly one legacy service used the virtual host. Otherwise ownership is resolved by hand.
-- **Pending rows become new-topology events**, published by the current Rust dispatcher to the services bound to their topic. A pending row's audience therefore changes from the legacy consumers to the current subscribers. That is intended. If a legacy crash after publishing left a row both queued and pending, the owner gets both copies and its inbox applies the message once, while subscribers get it once from the row.
+- **Pending rows become new-topology events**, published by the current Rust dispatcher to the services bound to their topic. A pending row's audience therefore changes from the legacy consumers to the current subscribers. That is intended. For a row that is also queued, the owner gets the moved copy, plus a second copy if it is bound to that topic, and its inbox applies the message once. Subscribers get it once, from the row.
 - **The procedure is code** in `interop/legacy-migration/migrate.mjs`:
   - `checkLegacyOutbox` refuses pending rows that break the current envelope rules (ID and type at most 255 bytes, no NUL, no `*` or `#` in the type), or whose topic matches no binding.
-  - `migrateLegacyQueues` refuses while a target queue is missing, or while a legacy queue has a consumer or unacknowledged deliveries. The legacy consumer used `basic.get`, which only the management statistics show, so it waits one statistics interval first (5 s by default).
-  - It stops on a primary or retry message that breaks the envelope rules, and on any message with `CC`/`BCC` headers, which the broker would act on. The message is left in place.
+  - `migrateLegacyQueues` refuses while a target queue is missing, or while a legacy queue has a consumer or unacknowledged deliveries. The legacy consumer used `basic.get`, which only the management statistics show. So the run first checks that the management API serves the AMQP connection's broker and virtual host (`verifyBroker`, the template's `verifyBrokerIdentity`). It then waits one statistics interval (5 s by default), and refuses if a queue's statistics are missing.
+  - It stops on a primary or retry message that breaks the envelope rules, and on any message with a header other than an integer `x-service-retry-count`. That includes `CC`/`BCC`, which the broker would act on. The message is left in place, and the error lists what the run had already moved.
   - It acknowledges each legacy message only after the broker confirms and routes the copy.
   - It retires the legacy queues only when empty and idle, retry first.
 - **The test** is `interop/legacy-migration/run.sh`:
@@ -40,7 +40,7 @@ The state comes in two kinds:
   - It checks what arrived in each queue and which effects were applied.
 
 ## Consequences
-- **What a copy preserves:** the message ID, type, bytes and AMQP properties. Header values stay equal but are re-encoded by amqplib: integers can change width (the legacy `LongUInt` retry count arrives as a smaller integer type, which the current Rust and TypeScript consumers accept), and long-string headers must be UTF-8. Legacy services only set `x-service-retry-count`.
+- **What a copy preserves:** the message ID, type, bytes, AMQP properties and retry count. The retry count is re-encoded by amqplib as a possibly narrower integer type (the legacy `LongUInt` arrives as a smaller type, which the current Rust and TypeScript consumers accept). The broker's `x-death` records from the legacy retry queue are dropped. Legacy services set no other header, so any other header stops the run rather than risk a lossy re-encoding.
 - **Duplicates:** a crash between a confirmed copy and the legacy acknowledgement duplicates that message. Consumers deduplicate by ID, and running the migration again continues where it stopped.
 - **The quiescence check is a backstop.** Statistics can be stale within one interval, so the real precondition is a stopped legacy service. Closing its connections requeues any delivery it had not acknowledged.
 - **Not covered:** a legacy retry message that expires during the move passes through RabbitMQ's at-most-once dead-lettering into `service.messages`. That is a property of the legacy queue, not of this procedure. The repeat-until-empty loop handles the timing, but a broker crash at that instant can still lose the message, as it could under the legacy service.
@@ -48,6 +48,7 @@ The state comes in two kinds:
   - It has no mode that declares its topology without starting the outbox dispatcher. Step 2 of the procedure needs a one-off call to `RabbitMqPublisher::connect`, as the harness makes.
   - Its default `serve` does not consume. Handling the migrated messages needs `serve_with_consumer` with the service's real handler.
 - **Not run in CI,** like `interop/run.sh`. It needs a Rust toolchain or the pinned Rust tools image (`MIGRATION_CARGO`).
-- **Evidence from 2026-12-18,** typescript-service-template `ab45514` and rust-service-template `3aaa61e`:
+- **Evidence from 2026-12-18:** the code in typescript-service-template PR #30, run against rust-service-template `3aaa61e` (current) and `6d0a315` (legacy).
   - The run passed.
   - These sabotaged variants failed it: dropping headers on the move, skipping the dead-letter queue, skipping the retry-queue move, skipping the unacknowledged-delivery check, skipping the envelope check, and skipping one pending topic's binding (the current Rust dispatcher then fails with "unroutable").
+  - The run that adds a message to the retry queue depends on timing. It has to move the message within the legacy one-second TTL. On a slow machine it fails rather than passing wrongly.
