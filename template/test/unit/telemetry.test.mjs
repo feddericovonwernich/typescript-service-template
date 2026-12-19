@@ -35,12 +35,17 @@ test("exports traces and metrics to the configured collector", async () => {
     expect(paths).toContain("/otel/v1/traces");
     expect(paths).toContain("/otel/v1/metrics");
   } finally {
-    // A failed run must not leave the SDK exporting or the collector listening.
-    if (!stopped) await Promise.resolve(sdk?.shutdown()).catch(() => {});
-    if (server.listening) {
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
+    try {
+      // A failed run must not leave the SDK exporting in the background.
+      if (!stopped && sdk) await sdk.shutdown();
+    } catch {
+      // The test has already failed; closing the collector matters more.
+    } finally {
+      if (server.listening) {
+        await new Promise((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
     }
   }
 });
