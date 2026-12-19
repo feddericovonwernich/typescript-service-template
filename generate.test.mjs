@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readlink, readdir, rm, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -122,4 +122,30 @@ test('workflow copies share their triggers and pin the same versions of every ac
       assert.equal(ours.get(action), ref, `${name}: ${action} differs between .github/ and template/.github/`);
     }
   }
+});
+
+test('Stryker ignores every tracked link to a directory, which its sandbox copy cannot handle', async () => {
+  // NUL-delimited, so Git never quotes paths with special or non-ASCII characters.
+  const tracked = execFileSync('git', ['ls-files', '-sz', '--', '.'], { cwd: template, encoding: 'utf8' })
+    .split('\0').filter((entry) => entry.startsWith('120000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+  const { default: config } = await import(pathToFileURL(join(template, 'stryker.config.mjs')).href);
+  // Patterns are expected to be plain top-level folder names. Stryker reads them
+  // gitignore-style, so a negated (!) pattern would need a stricter check here.
+  const ignored = config.ignorePatterns ?? [];
+  assert.ok(ignored.every((pattern) => !/[!*?[\\]/.test(pattern) && !pattern.includes('/')), 'ignorePatterns must be plain top-level folder names');
+  for (const link of tracked) {
+    const target = await stat(join(template, link)).catch((error) => {
+      if (error.code === 'ENOENT') assert.fail(`${link} is a broken link`);
+      throw error;
+    });
+    if (!target.isDirectory()) continue;
+    assert.ok(ignored.some((pattern) => link === pattern || link.startsWith(`${pattern}/`)),
+      `${link} links to a directory; add its top folder to ignorePatterns in template/stryker.config.mjs`);
+  }
+});
+
+test('Stryker names its test runner plugin, which its default search cannot find under pnpm', async () => {
+  const { default: config } = await import(pathToFileURL(join(template, 'stryker.config.mjs')).href);
+  assert.ok((config.plugins ?? []).includes(`@stryker-mutator/${config.testRunner}-runner`),
+    'list the test runner plugin in plugins in template/stryker.config.mjs');
 });
