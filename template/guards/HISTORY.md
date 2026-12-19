@@ -33,6 +33,7 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Incident:** the architecture rules (`architecture-boundaries`) match paths: `src/domain/`, `src/application/`, `src/adapters/inbound|outbound/`. Code placed anywhere else in `src/` escapes them silently, so the layout fixes where each layer lives.
 - **Comply:** put the file where `layout` in `guards/config.json` allows it. A new kind of thing gets its place in the layout, with a Changed line here, in the same change.
 - **Changed:** local-mutation-unit-tests, 2026-12-19, `test/` now allows a `unit/` folder (holding only test files) for the fast tests that mutation testing runs, so container tests never run once per mutant (#14, ADR-009).
+- **Changed:** local-fake-contract-parity, 2026-12-19, `test/` now allows a `contracts/` folder (holding only modules) for what the fakes assume about PostgreSQL and RabbitMQ, which container tests check against the real services (`fake-contracts-verified`, ADR-010).
 
 ### agent-skills-discoverable
 - **Scope:** repo
@@ -90,5 +91,12 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Prevents:** a test in `test/unit/` that starts PostgreSQL or RabbitMQ through Testcontainers.
 - **Incident:** the first full mutation run on this template ran every mutant against the container tests: 36 minutes on 23 parallel test runners, and the CI run was cancelled after nearly three hours (#14). Mutation now runs only `test/unit/`, so one container test there would bring that cost back for every mutant. That first run also left 116 Testcontainers brokers running after Stryker killed its timed-out runners.
 - **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it. Not caught: a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
+
+### fake-contracts-verified
+- **Scope:** tests
+- **Added:** local-fake-contract-parity, 2026-12-19
+- **Prevents:** a fake in `test/unit/` that assumes SQL or a RabbitMQ management API path or response that no container test checks against the real service.
+- **Incident:** the fast tests behind mutation testing (ADR-009) replace PostgreSQL and the RabbitMQ management API with fakes that wrote the exact SQL, the management paths and the response shapes inline. Nothing compared those with the real services, so a wrong assumption would pass every fast test, and the central gate's coverage threshold no longer needed the container tests at all (service-workflows#31).
+- **Comply:** take SQL and management API paths and responses in `test/unit/` from a module in `test/contracts/`, and check that module from a container test directly in `test/` (`postgres-messaging` prepares each statement; `rabbitmq-management` asks a real broker). A deliberately malformed response for a negative case may stay inline. Not caught: other assumptions a fake makes, such as amqplib channel behaviour; review those.
 
 ## Retired

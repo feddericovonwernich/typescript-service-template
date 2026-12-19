@@ -27,6 +27,7 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 - Preserve hexagonal dependency direction; the `architecture-boundaries` guard and the shared quality gate check it.
 - Prefer Testcontainers integration tests for service-boundary behavior through real HTTP/message adapters and persistence; they go directly in `test/`. Use unit tests for isolated domain decisions and fast edge cases. Cross-service journeys require a system-level harness.
 - Mutation testing runs only the fast tests in `test/unit/`, which use fakes and never start containers (the `no-containers-in-unit-tests` guard). Give new production code a test there too, or the mutation score drops.
+- Fakes take SQL and management API paths and answers from `test/contracts/`, never inline. A container test directly in `test/` must check each contract against the real service (the `fake-contracts-verified` guard). The central gate also requires the container tests alone to cover `src/adapters/`.
 - Cover relevant rollback, duplicate delivery, retry, dead-letter and recovery cases. Never weaken quality thresholds or hide failures to make a check pass.
 
 ## QA and documentation

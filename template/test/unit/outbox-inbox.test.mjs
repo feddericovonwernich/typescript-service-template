@@ -5,13 +5,12 @@ import {
   inInboxTransaction,
 } from "../../src/adapters/outbound/postgres/messaging.ts";
 import { HandlerFailure } from "../../src/application/messaging/ports.ts";
+import { sql } from "../contracts/postgres.mjs";
 
 const payload = Buffer.from("event bytes");
 const event = { id: "m-1", type: "order.created", payload };
-const select =
-  "SELECT id, event_type, payload FROM message_outbox WHERE sent_at IS NULL ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1";
-const claim =
-  "INSERT INTO message_inbox (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id";
+const select = sql.nextUnsent;
+const claim = sql.claimInbox;
 
 // answer(text) gives each query's result; throwing from it fails that query.
 function database(answer = () => ({ rows: [], rowCount: 0 })) {
@@ -29,12 +28,7 @@ function database(answer = () => ({ rows: [], rowCount: 0 })) {
 test("enqueue writes a validated event to the outbox", async () => {
   const { log, client } = database();
   await enqueue(client, event);
-  expect(log).toEqual([
-    [
-      "INSERT INTO message_outbox (id, event_type, payload) VALUES ($1, $2, $3)",
-      ["m-1", "order.created", payload],
-    ],
-  ]);
+  expect(log).toEqual([[sql.enqueue, ["m-1", "order.created", payload]]]);
   await expect(enqueue(client, { ...event, type: "order.*" })).rejects.toThrow(
     "Event type must be a concrete topic",
   );
@@ -64,7 +58,7 @@ test("dispatch publishes the oldest unsent row and marks it sent", async () => {
     ["BEGIN"],
     [select],
     ["publish", event],
-    ["UPDATE message_outbox SET sent_at = now() WHERE id = $1", ["m-1"]],
+    [sql.markSent, ["m-1"]],
     ["COMMIT"],
     ["release"],
   ]);

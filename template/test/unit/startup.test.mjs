@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { sql } from "../contracts/postgres.mjs";
+import {
+  binding,
+  connection as visibleConnection,
+  paths,
+  retryQueue,
+  streamQueueFlag,
+} from "../contracts/rabbitmq-management.mjs";
 
 // startup.ts wires real clients together; these fakes stand in for RabbitMQ,
 // Postgres, the migration runner and the HTTP app so the wiring runs in-process.
@@ -92,12 +100,10 @@ beforeEach(() => {
     return connection;
   };
   state.outbox = [];
-  state.bindings = [
-    { source: "service.events", routing_key: "order.created", arguments: {} },
-  ];
+  state.bindings = [binding("order.created")];
   const client = {
     query: vi.fn(async (text) => {
-      if (text.startsWith("SELECT id")) {
+      if (text === sql.nextUnsent) {
         const row = state.outbox.shift();
         return { rows: row ? [row] : [] };
       }
@@ -111,26 +117,10 @@ beforeEach(() => {
     end: vi.fn(async () => log.push(["pool.end"])),
   };
   const routes = {
-    "/api/connections": () => [
-      {
-        client_properties: { connection_name: state.connectionName },
-        vhost: "/",
-      },
-    ],
-    "/api/feature-flags": () => [{ name: "stream_queue", state: "enabled" }],
-    [`/api/queues/%2F/${primary}.retry`]: () => ({
-      arguments: {
-        "x-queue-type": "quorum",
-        "x-dead-letter-exchange": "",
-        "x-dead-letter-routing-key": primary,
-      },
-      effective_policy_definition: {
-        "dead-letter-strategy": "at-least-once",
-        overflow: "reject-publish",
-        "dead-letter-exchange": "",
-      },
-    }),
-    [`/api/queues/%2F/${primary}/bindings`]: () => state.bindings,
+    [paths.connections]: () => [visibleConnection(state.connectionName)],
+    [paths.featureFlags]: () => [streamQueueFlag],
+    [paths.queue("/", `${primary}.retry`)]: () => retryQueue(primary),
+    [paths.bindings("/", primary)]: () => state.bindings,
   };
   vi.stubGlobal(
     "fetch",
@@ -196,9 +186,7 @@ test("redrive declares the topology, moves every dead letter and closes the brok
 });
 
 test("a broker that fails verification is closed before the error surfaces", async () => {
-  state.bindings = [
-    { source: "service.events", routing_key: "refund.*", arguments: {} },
-  ];
+  state.bindings = [binding("refund.*")];
   await expect(redriveDeadLetters(config)).rejects.toThrow(
     "RabbitMQ binding verification failed",
   );
@@ -261,7 +249,7 @@ test("migrates, serves, dispatches the outbox and shuts down in order", async ()
     advisoryLockMode: "wait",
   });
   expect(pool).toEqual(["pool", { connectionString: config.databaseUrl }]);
-  expect(state.log[2]).toEqual(["pool.query", "SELECT 1"]);
+  expect(state.log[2]).toEqual(["pool.query", sql.readiness]);
   expect(state.log.find((entry) => entry[0] === "listen")).toEqual([
     "listen",
     { host: "127.0.0.1", port: 8080 },
@@ -292,7 +280,7 @@ test("readiness checks the database and the primary queue", async () => {
   state.log.length = 0;
   await state.readiness();
   expect(state.log).toEqual([
-    ["pool.query", "SELECT 1"],
+    ["pool.query", sql.readiness],
     ["checkQueue", primary],
   ]);
   channel.checkQueue.mockRejectedValueOnce(new Error("missing"));
