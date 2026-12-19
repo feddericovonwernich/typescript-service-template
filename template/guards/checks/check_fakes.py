@@ -45,6 +45,7 @@ class FakeContractsTest(unittest.TestCase):
                           'type C = typeof import("./contracts/postgres.mjs");\n',
                           'loader.import("./contracts/postgres.mjs");\n',
                           'const require = (x) => x;\nrequire("./contracts/postgres.mjs");\n',
+                          'const { require } = { require: (x) => x };\nrequire("./contracts/postgres.mjs");\n',
                           'import { sql, paths } from "../contracts/postgres.mjs";\n'):
             found = self.found({'test/unit/outbox.test.mjs': UNIT, 'test/postgres.test.mjs': container})
             self.assertEqual(len(found), 2, container)
@@ -63,6 +64,12 @@ class FakeContractsTest(unittest.TestCase):
         found = self.found({'test/unit/outbox.test.mjs': UNIT, 'test/support/h.mjs': helper,
                             'test/postgres.test.mjs': CONTAINER})
         self.assertIn('imports extra', found[0][2])
+
+    def test_create_require_is_the_real_require_and_a_parameter_shadows_only_its_function(self):
+        for container in ('import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n'
+                          'const { sql, paths } = require("./contracts/postgres.mjs");\n',
+                          'function f(require) { return require; }\nconst c = require("./contracts/postgres.mjs");\n'):
+            self.assertEqual(self.found({'test/unit/outbox.test.mjs': UNIT, 'test/postgres.test.cjs': container}), [], container)
 
     def test_without_the_parser_the_rule_refuses(self):
         repository = Repository({'test/contracts/postgres.mjs': CONTRACT, 'package.json': '{}'})
@@ -86,22 +93,27 @@ class FakeContractsTest(unittest.TestCase):
             'test/unit/d.test.mjs': 'run(`insert\n  into t values (1)`);\nrun("DELETE FROM t"); run("truncate t");\n',
             'test/support/e.mjs': 'export const q = "SELECT 1";\n',
             'test/unit/g.test.mjs': 'const g = "src/*";\nconst q = "SELECT id FROM message_outbox";\nconst h = "*/";\n',
-            'test/unit/f.test.mjs': ('test("select the oldest row, then read from the outbox", () => {});\n'
+            'test/unit/f.test.mjs': ('import { test } from "vitest";\n'
+                                     'test("select the oldest row, then read from the outbox", () => {});\n'
                                      '// select id from t\nconst url = "http://mgmt.test:15672";\n'),
             'test/unit/h.test.mjs': ('const a = "INSERT\\nINTO t VALUES (1)";\nif (/^select id from message_outbox/i.test(q)) {}\n'
-                                     'const b = /\\/api\\/queues\\//;\nconst c = /^SELECT 1$/;\nconst d = /INSERT\\s+INTO/i;\n'),
-            'test/unit/i.test.mjs': 'const it = (q) => q;\nit("SELECT id FROM message_outbox");\n',
+                                     'const b = /\\/api\\/queues\\//;\nconst c = /^SELECT 1$/;\nconst d = /INSERT\\s+INTO/i;\n'
+                                     'const e = /^(?:SELECT) 1$/i;\n'),
+            'test/unit/i.test.mjs': ('const it = (q) => q;\nit("SELECT id FROM message_outbox");\n'
+                                     '{ const { test } = { test: (q) => q }; test("DELETE FROM t"); }\n'),
+            'test/support/k.json': '{"a": NaN}\n',
             'test/support/j.tsx': 'export const q = <b>{"DELETE FROM t"}</b>;\n',
             'test/support/answers.json': '{\n  "ok": "fine",\n  "connections": "/api/connections"\n}\n',
         })
         self.assertEqual([(path, line) for path, line, _ in found],
                          [('test/support/answers.json', 3), ('test/support/e.mjs', 1), ('test/support/j.tsx', 1),
+                          ('test/support/k.json', 1),
                           ('test/unit/a.test.mjs', 3), ('test/unit/a.test.mjs', 4),
                           ('test/unit/b.test.mjs', 1), ('test/unit/b.test.mjs', 2), ('test/unit/c.test.mjs', 1),
                           ('test/unit/d.test.mjs', 1), ('test/unit/d.test.mjs', 3), ('test/unit/d.test.mjs', 3),
                           ('test/unit/g.test.mjs', 2), ('test/unit/h.test.mjs', 1), ('test/unit/h.test.mjs', 2),
                           ('test/unit/h.test.mjs', 3), ('test/unit/h.test.mjs', 4), ('test/unit/h.test.mjs', 5),
-                          ('test/unit/i.test.mjs', 2)])
+                          ('test/unit/h.test.mjs', 6), ('test/unit/i.test.mjs', 2), ('test/unit/i.test.mjs', 3)])
 
 
 if __name__ == '__main__':

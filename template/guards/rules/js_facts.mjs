@@ -16,26 +16,42 @@ const ts = createRequire(join(root, "package.json"))("typescript");
 const TITLED = new Set(["test", "it", "describe"]);
 const KINDS = { ".ts": "TS", ".mts": "TS", ".cts": "TS", ".tsx": "TSX", ".jsx": "JSX" };
 
-// Names the file declares itself (a local require or test is not the real one).
-function declared(source) {
-  const names = new Set();
-  const visit = (node) => {
-    if ((ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isParameter(node) ||
-         ts.isClassDeclaration(node) || ts.isImportSpecifier(node) || ts.isImportClause(node)) &&
-        node.name && ts.isIdentifier(node.name)) names.add(node.name.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return names;
+// Whether a binding name (an identifier or a destructuring pattern) binds name.
+const binds = (node, name) =>
+  ts.isIdentifier(node) ? node.text === name
+    : (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) &&
+      node.elements.some((element) => !ts.isOmittedExpression(element) && binds(element.name, name));
+
+// require = createRequire(...) is the real require.
+const createsRequire = (init) =>
+  init !== undefined && ts.isCallExpression(init) &&
+  ((ts.isIdentifier(init.expression) && init.expression.text === "createRequire") ||
+   (ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === "createRequire"));
+
+// Whether name, used at node, refers to something the file declares in an enclosing scope (a variable,
+// function, class or parameter) rather than the global or imported one.
+function shadowed(node, name) {
+  for (let scope = node.parent; scope; scope = scope.parent) {
+    if (ts.isFunctionLike(scope) && scope.parameters.some((parameter) => binds(parameter.name, name))) return true;
+    const statements = ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope) ? scope.statements
+      : ts.isCaseClause(scope) || ts.isDefaultClause(scope) ? scope.statements : undefined;
+    for (const statement of statements ?? []) {
+      if (ts.isVariableStatement(statement) &&
+          statement.declarationList.declarations.some((d) => binds(d.name, name) && !(name === "require" && createsRequire(d.initializer))))
+        return true;
+      if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name) return true;
+    }
+  }
+  return false;
 }
 
-// A regular expression's body as the text it matches, roughly: anchors, word boundaries and flags gone,
+// A regular expression's body as the text it matches, roughly: anchors, groups, word boundaries and flags gone,
 // whitespace classes as one space, escaped characters as themselves.
 const regexText = (literal) =>
   literal
     .slice(1, literal.lastIndexOf("/"))
     .replace(/\\[sS]\s*[+*?]?|\\s/g, " ")
-    .replace(/\\b|^\^|\$/g, "")
+    .replace(/\\b|^\^|\$|\(\?[:=!]|[()]/g, "")
     .replace(/\\(.)/g, "$1");
 
 function facts(file) {
@@ -43,7 +59,6 @@ function facts(file) {
   const extension = file.slice(file.lastIndexOf("."));
   const kind = ts.ScriptKind[KINDS[extension] ?? "JS"];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  const local = declared(source);
   const imports = [];
   const strings = [];
   const skipped = new Set();
@@ -78,14 +93,14 @@ function facts(file) {
       const callee = node.expression;
       const [first] = node.arguments;
       const dynamic = callee.kind === ts.SyntaxKind.ImportKeyword;
-      const required = ts.isIdentifier(callee) && callee.text === "require" && !local.has("require");
+      const required = ts.isIdentifier(callee) && callee.text === "require" && !shadowed(node, "require");
       if ((dynamic || required) && first && literal(first) !== undefined) {
         skipped.add(first);
         add(node, literal(first), ["*"]);
       }
       const base = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
       const named = ts.isIdentifier(base) ? base : ts.isCallExpression(base) && ts.isIdentifier(base.expression) ? base.expression : undefined;
-      if (named && TITLED.has(named.text) && !local.has(named.text) && first && ts.isStringLiteralLike(first))
+      if (named && TITLED.has(named.text) && !shadowed(node, named.text) && first && ts.isStringLiteralLike(first))
         skipped.add(first);
     }
     if (!skipped.has(node)) {

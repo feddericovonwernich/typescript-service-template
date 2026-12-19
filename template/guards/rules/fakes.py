@@ -49,7 +49,7 @@ def facts(root, rels):
 def json_strings(text):
     """(string, line) for each string in a JSON document (keys too); None when it is not JSON."""
     try:
-        document = json.loads(text)
+        document = json.loads(text, parse_constant=lambda name: (_ for _ in ()).throw(ValueError(name)))
     except ValueError:
         return None
     found, stack = [], [document]
