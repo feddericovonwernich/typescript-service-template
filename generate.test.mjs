@@ -143,3 +143,9 @@ test('Stryker ignores every tracked link to a directory, which its sandbox copy 
       `${link} links to a directory; add its top folder to ignorePatterns in template/stryker.config.mjs`);
   }
 });
+
+test('Stryker names its test runner plugin, which its default search cannot find under pnpm', async () => {
+  const { default: config } = await import(pathToFileURL(join(template, 'stryker.config.mjs')).href);
+  assert.ok((config.plugins ?? []).includes(`@stryker-mutator/${config.testRunner}-runner`),
+    'list the test runner plugin in plugins in template/stryker.config.mjs');
+});

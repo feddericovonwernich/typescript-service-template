@@ -1,5 +1,8 @@
 export default {
   testRunner: "vitest",
+  // pnpm keeps the runner out of Stryker's own folder, so its default
+  // "@stryker-mutator/*" plugin search finds nothing; name the plugin.
+  plugins: ["@stryker-mutator/vitest-runner"],
   coverageAnalysis: "perTest",
   mutate: ["src/**/*.ts", "!src/contracts/generated/**"],
   // Agent skill folders are not test inputs, and .claude/skills is a link to a
