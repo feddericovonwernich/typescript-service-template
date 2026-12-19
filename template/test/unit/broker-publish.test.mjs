@@ -1,0 +1,231 @@
+import { EventEmitter } from "node:events";
+import { expect, test, vi } from "vitest";
+import {
+  declareTopology,
+  publishConfirmed,
+  publishEvent,
+} from "../../src/adapters/outbound/rabbitmq/messaging.ts";
+
+const content = Buffer.from("event bytes");
+const properties = {
+  messageId: "m-1",
+  type: "order.created",
+  headers: { a: 1 },
+};
+
+// confirm(channel, published, callback) decides what the broker does with a publish.
+function confirmChannel(
+  confirm = (_channel, _published, callback) => callback(null),
+) {
+  const channel = new EventEmitter();
+  channel.publish = vi.fn((exchange, routingKey, body, options, callback) => {
+    queueMicrotask(() =>
+      confirm(channel, { exchange, routingKey, body, options }, callback),
+    );
+    return true;
+  });
+  return channel;
+}
+const returned = (overrides = {}) => ({
+  fields: {
+    exchange: "service.events",
+    routingKey: "order.created",
+    ...overrides.fields,
+  },
+  properties: {
+    messageId: "m-1",
+    type: "order.created",
+    ...overrides.properties,
+  },
+  content: overrides.content ?? content,
+});
+
+test("publishes persistent, mandatory messages and waits for the confirm", async () => {
+  const channel = confirmChannel();
+  await publishConfirmed(channel, "service.events", "order.created", content, {
+    ...properties,
+    persistent: false,
+    mandatory: false,
+  });
+  expect(channel.publish).toHaveBeenCalledOnce();
+  expect(channel.publish.mock.calls[0].slice(0, 4)).toEqual([
+    "service.events",
+    "order.created",
+    content,
+    { ...properties, persistent: true, mandatory: true },
+  ]);
+  expect(channel.listenerCount("return")).toBe(0);
+});
+
+test("a negative confirm rejects the publish", async () => {
+  const error = new Error("nacked");
+  const channel = confirmChannel((_channel, _published, callback) =>
+    callback(error),
+  );
+  await expect(
+    publishConfirmed(
+      channel,
+      "service.events",
+      "order.created",
+      content,
+      properties,
+    ),
+  ).rejects.toBe(error);
+  expect(channel.listenerCount("return")).toBe(0);
+});
+
+test("an unroutable publish is refused even when confirmed", async () => {
+  const channel = confirmChannel((broker, _published, callback) => {
+    broker.emit("return", returned());
+    callback(null);
+  });
+  await expect(
+    publishConfirmed(
+      channel,
+      "service.events",
+      "order.created",
+      content,
+      properties,
+    ),
+  ).rejects.toThrow("RabbitMQ returned an unroutable message");
+  expect(channel.listenerCount("return")).toBe(0);
+});
+
+test("returns of other messages do not fail the publish", async () => {
+  for (const other of [
+    returned({ fields: { exchange: "other" } }),
+    returned({ fields: { routingKey: "order.paid" } }),
+    returned({ properties: { messageId: "m-2" } }),
+    returned({ properties: { type: "order.paid" } }),
+    returned({ content: Buffer.from("other bytes") }),
+  ]) {
+    const channel = confirmChannel((broker, _published, callback) => {
+      broker.emit("return", other);
+      callback(null);
+    });
+    await publishConfirmed(
+      channel,
+      "service.events",
+      "order.created",
+      content,
+      properties,
+    );
+  }
+});
+
+test("events are validated and published to service.events by type", async () => {
+  const channel = confirmChannel();
+  await publishEvent(channel, {
+    id: "m-1",
+    type: "order.created",
+    payload: content,
+  });
+  expect(channel.publish.mock.calls[0].slice(0, 4)).toEqual([
+    "service.events",
+    "order.created",
+    content,
+    {
+      messageId: "m-1",
+      type: "order.created",
+      persistent: true,
+      mandatory: true,
+    },
+  ]);
+  await expect(
+    publishEvent(channel, { id: "", type: "order.created", payload: content }),
+  ).rejects.toThrow("Message ID and type must be nonempty AMQP short strings");
+  expect(channel.publish).toHaveBeenCalledOnce();
+});
+
+function topologyChannel() {
+  const log = [];
+  const record =
+    (name) =>
+    async (...args) => {
+      log.push([name, ...args]);
+    };
+  return {
+    log,
+    channel: {
+      assertExchange: record("assertExchange"),
+      assertQueue: record("assertQueue"),
+      bindQueue: record("bindQueue"),
+    },
+    verify: async () => {
+      log.push(["verify"]);
+    },
+  };
+}
+
+test("declares the exchange, queues and bindings in order", async () => {
+  const { log, channel, verify } = topologyChannel();
+  await declareTopology(
+    channel,
+    "orders-api",
+    ["order.created", "payment.*"],
+    verify,
+  );
+  expect(log).toEqual([
+    ["assertExchange", "service.events", "topic", { durable: true }],
+    ["assertQueue", "service.orders-api.messages", { durable: true }],
+    ["assertQueue", "service.orders-api.messages.dead", { durable: true }],
+    [
+      "assertQueue",
+      "service.orders-api.messages.retry",
+      {
+        durable: true,
+        arguments: {
+          "x-queue-type": "quorum",
+          "x-message-ttl": 1000,
+          "x-dead-letter-exchange": "",
+          "x-dead-letter-routing-key": "service.orders-api.messages",
+        },
+      },
+    ],
+    ["verify"],
+    [
+      "bindQueue",
+      "service.orders-api.messages",
+      "service.events",
+      "order.created",
+    ],
+    ["bindQueue", "service.orders-api.messages", "service.events", "payment.*"],
+  ]);
+});
+
+test("accepts retry delays and bindings at their limits", async () => {
+  for (const delay of [1, 2147483647]) {
+    const { log, channel, verify } = topologyChannel();
+    await declareTopology(
+      channel,
+      "orders-api",
+      ["a".repeat(255), `${"é".repeat(127)}a`],
+      verify,
+      delay,
+    );
+    expect(log[3][2].arguments["x-message-ttl"]).toBe(delay);
+    expect(log.filter((entry) => entry[0] === "bindQueue")).toHaveLength(2);
+  }
+});
+
+test("refuses bad retry delays and bindings before declaring anything", async () => {
+  for (const delay of [0, -1, 1.5, 2147483648]) {
+    const { log, channel, verify } = topologyChannel();
+    await expect(
+      declareTopology(channel, "orders-api", [], verify, delay),
+    ).rejects.toThrow("Invalid retry delay");
+    expect(log).toEqual([]);
+  }
+  for (const binding of ["", "order\0created", "é".repeat(128)]) {
+    const { log, channel, verify } = topologyChannel();
+    await expect(
+      declareTopology(
+        channel,
+        "orders-api",
+        ["order.created", binding],
+        verify,
+      ),
+    ).rejects.toThrow("Invalid topic binding");
+    expect(log).toEqual([]);
+  }
+});

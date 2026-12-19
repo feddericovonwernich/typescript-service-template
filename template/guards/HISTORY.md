@@ -32,6 +32,7 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Prevents:** files dropped wherever was convenient, until nobody (agent or person) can tell where a thing belongs.
 - **Incident:** the architecture rules (`architecture-boundaries`) match paths: `src/domain/`, `src/application/`, `src/adapters/inbound|outbound/`. Code placed anywhere else in `src/` escapes them silently, so the layout fixes where each layer lives.
 - **Comply:** put the file where `layout` in `guards/config.json` allows it. A new kind of thing gets its place in the layout, with a Changed line here, in the same change.
+- **Changed:** local-mutation-unit-tests, 2026-12-19, `test/` now allows a `unit/` folder (holding only test files) for the fast tests that mutation testing runs, so container tests never run once per mutant (#14, ADR-009).
 
 ### agent-skills-discoverable
 - **Scope:** repo
@@ -82,5 +83,12 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Prevents:** exact Alpine package revision pins (`busybox=1.37.0-r31`) in the Dockerfile.
 - **Incident:** the runtime stage pinned `busybox=1.37.0-r31` and related packages. When Alpine 3.23 shipped `-r34` and dropped `-r31`, `apk` failed with "unable to select packages", and every image build and publication from `main` failed (typescript-service-template#12).
 - **Comply:** state a security floor (`'busybox>=1.37.0-r31'`, quoted for the shell) so newer patch revisions are accepted; the image's base digest and the HIGH/CRITICAL Trivy gate keep it reproducible enough and safe. Raise the floor when a fix matters. Not caught: a pin without a revision (`busybox=1.37.0`), a ceiling (`busybox<=1.37.0-r31`) and a pin through a variable; avoid them too.
+
+### no-containers-in-unit-tests
+- **Scope:** tests
+- **Added:** local-mutation-unit-tests, 2026-12-19
+- **Prevents:** a test in `test/unit/` that starts PostgreSQL or RabbitMQ through Testcontainers.
+- **Incident:** the first full mutation run on this template ran every mutant against the container tests: 36 minutes on 23 parallel test runners, and the CI run was cancelled after nearly three hours (#14). Mutation now runs only `test/unit/`, so one container test there would bring that cost back for every mutant. That first run also left 116 Testcontainers brokers running after Stryker killed its timed-out runners.
+- **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it. Not caught: a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
 
 ## Retired

@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { createApp } from "../src/app.ts";
-import { loadConfig } from "../src/config.ts";
+import { createApp } from "../../src/app.ts";
+import { loadConfig } from "../../src/config.ts";
 
 const env = {
   SERVICE_DATABASE_URL: "postgres://user:secret@localhost/service",
