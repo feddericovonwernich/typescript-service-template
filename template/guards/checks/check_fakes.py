@@ -95,12 +95,16 @@ class FakeContractsTest(unittest.TestCase):
             'test/unit/g.test.mjs': 'const g = "src/*";\nconst q = "SELECT id FROM message_outbox";\nconst h = "*/";\n',
             'test/unit/f.test.mjs': ('import { test } from "vitest";\n'
                                      'test("select the oldest row, then read from the outbox", () => {});\n'
+                                     'test.each([1])("select row %s from the outbox", () => {}); '
+                                     'test(`select the oldest row from ${queue}`, () => {});\n'
                                      '// select id from t\nconst url = "http://mgmt.test:15672";\n'),
             'test/unit/h.test.mjs': ('const a = "INSERT\\nINTO t VALUES (1)";\nif (/^select id from message_outbox/i.test(q)) {}\n'
                                      'const b = /\\/api\\/queues\\//;\nconst c = /^SELECT 1$/;\nconst d = /INSERT\\s+INTO/i;\n'
                                      'const e = /^(?:SELECT) 1$/i;\n'),
             'test/unit/i.test.mjs': ('const it = (q) => q;\nit("SELECT id FROM message_outbox");\n'
-                                     '{ const { test } = { test: (q) => q }; test("DELETE FROM t"); }\n'),
+                                     '{ const { test } = { test: (q) => q }; test("DELETE FROM t"); }\n'
+                                     'for (const it of [(q) => q]) it("SELECT id FROM t");\n'
+                                     'try {} catch (test) { test("DELETE FROM t"); }\n'),
             'test/support/k.json': '{"a": NaN}\n',
             'test/support/j.tsx': 'export const q = <b>{"DELETE FROM t"}</b>;\n',
             'test/support/answers.json': '{\n  "ok": "fine",\n  "connections": "/api/connections"\n}\n',
@@ -113,7 +117,8 @@ class FakeContractsTest(unittest.TestCase):
                           ('test/unit/d.test.mjs', 1), ('test/unit/d.test.mjs', 3), ('test/unit/d.test.mjs', 3),
                           ('test/unit/g.test.mjs', 2), ('test/unit/h.test.mjs', 1), ('test/unit/h.test.mjs', 2),
                           ('test/unit/h.test.mjs', 3), ('test/unit/h.test.mjs', 4), ('test/unit/h.test.mjs', 5),
-                          ('test/unit/h.test.mjs', 6), ('test/unit/i.test.mjs', 2), ('test/unit/i.test.mjs', 3)])
+                          ('test/unit/h.test.mjs', 6), ('test/unit/i.test.mjs', 2), ('test/unit/i.test.mjs', 3),
+                          ('test/unit/i.test.mjs', 4), ('test/unit/i.test.mjs', 5)])
 
 
 if __name__ == '__main__':

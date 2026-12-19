@@ -33,6 +33,10 @@ const createsRequire = (init) =>
 function shadowed(node, name) {
   for (let scope = node.parent; scope; scope = scope.parent) {
     if (ts.isFunctionLike(scope) && scope.parameters.some((parameter) => binds(parameter.name, name))) return true;
+    if (ts.isCatchClause(scope) && scope.variableDeclaration && binds(scope.variableDeclaration.name, name)) return true;
+    if ((ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) && scope.initializer &&
+        ts.isVariableDeclarationList(scope.initializer) && scope.initializer.declarations.some((d) => binds(d.name, name)))
+      return true;
     const statements = ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope) ? scope.statements
       : ts.isCaseClause(scope) || ts.isDefaultClause(scope) ? scope.statements : undefined;
     for (const statement of statements ?? []) {
@@ -98,10 +102,16 @@ function facts(file) {
         skipped.add(first);
         add(node, literal(first), ["*"]);
       }
-      const base = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
-      const named = ts.isIdentifier(base) ? base : ts.isCallExpression(base) && ts.isIdentifier(base.expression) ? base.expression : undefined;
-      if (named && TITLED.has(named.text) && !shadowed(node, named.text) && first && ts.isStringLiteralLike(first))
-        skipped.add(first);
+      // The root of test(...), test.each(...)(...), describe.skip(...) and the like.
+      let root = callee;
+      while (ts.isPropertyAccessExpression(root) || ts.isCallExpression(root)) root = root.expression;
+      if (ts.isIdentifier(root) && TITLED.has(root.text) && !shadowed(node, root.text) && first) {
+        if (ts.isStringLiteralLike(first)) skipped.add(first);
+        else if (ts.isTemplateExpression(first)) {
+          skipped.add(first.head);
+          for (const span of first.templateSpans) skipped.add(span.literal);
+        }
+      }
     }
     if (!skipped.has(node)) {
       if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
