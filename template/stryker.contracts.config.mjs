@@ -7,8 +7,8 @@
 // `node stryker.contracts.config.mjs --check` then reads the report and fails unless every mutant was
 // killed: Stryker's own score also counts a timed-out mutant as detected and leaves errors out.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -16,33 +16,69 @@ const report = "reports/mutation/contracts.json";
 const TEST = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const CONTAINER = /^test\/[^/]+\.(test|spec)\.[cm]?[jt]sx?$/;
 
-function contractTests() {
-  const candidates = readdirSync(resolve(root, "test"))
-    .map((name) => `test/${name}`)
-    .filter((path) => CONTAINER.test(path));
-  // The guard's TypeScript import reader (fake-contracts-verified), so both agree on what an import is.
+const inside = (directory, path) => {
+  const rest = relative(directory, path);
+  return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+};
+
+// The guard's TypeScript import reader (fake-contracts-verified), so both agree on what an import is:
+// each file's runtime imports, resolved to files under test/.
+function imports(files) {
   const facts = JSON.parse(
     execFileSync(
       process.execPath,
-      [
-        resolve(root, "guards/rules/js_facts.mjs"),
-        root,
-        ...candidates.map((path) => resolve(root, path)),
-      ],
-      {
-        encoding: "utf8",
-      },
+      [resolve(root, "guards/rules/js_facts.mjs"), root, ...files],
+      { encoding: "utf8" },
     ),
   );
-  const contracts = resolve(root, "test/contracts");
-  return new Set(
-    candidates.filter((path) =>
-      facts[resolve(root, path)].imports.some(({ spec }) =>
-        resolve(root, dirname(path), spec).startsWith(`${contracts}/`),
-      ),
-    ),
+  return new Map(
+    files.map((file) => [
+      file,
+      facts[file].imports
+        .filter(({ spec }) => spec.startsWith("."))
+        .map(({ spec }) => resolve(dirname(file), spec)),
+    ]),
   );
 }
+
+// The container tests directly in test/ that import a contract. A helper they import must not import a
+// contract itself: it would be a fake that could kill a mutant without a real service.
+function contractTests() {
+  const contracts = resolve(root, "test/contracts");
+  const candidates = readdirSync(resolve(root, "test"))
+    .filter((name) => CONTAINER.test(`test/${name}`))
+    .map((name) => resolve(root, "test", name));
+  const direct = imports(candidates);
+  const selected = candidates.filter((file) =>
+    direct.get(file).some((target) => inside(contracts, target)),
+  );
+  const seen = new Set(selected);
+  let helpers = selected
+    .flatMap((file) => direct.get(file))
+    .filter((target) => !inside(contracts, target));
+  while (helpers.length) {
+    const fresh = [...new Set(helpers)].filter(
+      (file) =>
+        !seen.has(file) &&
+        inside(resolve(root, "test"), file) &&
+        existsSync(file),
+    );
+    fresh.forEach((file) => seen.add(file));
+    const found = imports(fresh);
+    for (const [file, targets] of found)
+      if (targets.some((target) => inside(contracts, target)))
+        throw new Error(
+          `${relative(root, file)} takes values from test/contracts/ and a contract container test imports it: check the real service there instead`,
+        );
+    helpers = [...found.values()].flat();
+  }
+  return new Set(
+    selected.map((file) => relative(root, file).split("\\").join("/")),
+  );
+}
+
+// Stryker reads ignorePatterns as globs; a file name may hold glob characters.
+const literal = (path) => path.replace(/[\\*?[\]{}()!+@]/g, "\\$&");
 
 function check() {
   const files = JSON.parse(readFileSync(resolve(root, report), "utf8")).files;
@@ -60,8 +96,8 @@ function check() {
 }
 
 let config;
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "--check") check();
+if (process.argv.includes("--check")) {
+  check();
 } else {
   rmSync(resolve(root, report), { force: true });
   const selected = contractTests();
@@ -80,9 +116,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ignorePatterns: [
       ".claude",
       ".agent",
-      ...walk("test").filter((path) => TEST.test(path) && !selected.has(path)),
+      "test/unit",
+      ...walk("test")
+        .filter(
+          (path) =>
+            !path.startsWith("test/unit/") &&
+            TEST.test(path) &&
+            !selected.has(path),
+        )
+        .map(literal),
     ],
-    // Container starts vary on CI runners; a timed-out mutant fails the --check anyway.
+    // Added to Stryker's own allowance (from the initial run); container starts vary on CI runners, and a
+    // timed-out mutant fails --check anyway.
     timeoutMS: 60_000,
     reporters: ["clear-text", "progress", "json"],
     jsonReporter: { fileName: report },
