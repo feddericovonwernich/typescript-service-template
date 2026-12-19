@@ -20,8 +20,12 @@ from pathlib import Path
 
 from .kit import Rule, owned_files, read, relative
 
+
+def owned_rels(context):
+    return [relative(context.root, path) for path in owned_files(context, {'.json'})]
+
 CONTRACTS = 'test/contracts/'
-SUFFIXES = {'.mjs', '.js', '.ts', '.mts', '.cjs', '.cts'}
+SUFFIXES = {'.mjs', '.js', '.ts', '.mts', '.cjs', '.cts', '.jsx', '.tsx'}
 TEST_FILE = re.compile(r'\.test\.[cm]?[jt]s$')
 SQL = re.compile(r'^\s*(?:select|truncate)\b|\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bdelete\s+from\b'
                  r'|\bupdate\s+\S+\s+set\b|\bwith\s+\w+\s+as\s*\(', re.IGNORECASE)
@@ -40,6 +44,26 @@ def facts(root, rels):
     if result.returncode:
         return None
     return json.loads(result.stdout)
+
+
+def json_strings(text):
+    """(string, line) for each string in a JSON document (keys too); None when it is not JSON."""
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return None
+    found, stack = [], [document]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            found.append(value)
+        elif isinstance(value, dict):
+            found.extend(value)
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    lines = text.splitlines()
+    return [(value, next((n for n, line in enumerate(lines, 1) if json.dumps(value)[1:-1] in line), 1)) for value in found]
 
 
 def imported(rel, found, target):
@@ -79,6 +103,15 @@ def checked(context):
             for name in sorted(used - verified):
                 yield files[rel], 1, (f'a fake imports {name} from {rel}, but no container test directly in test/ does: '
                                       'check that assumption against a real PostgreSQL or RabbitMQ')
+    for rel in sorted(rel for rel in owned_rels(context) if rel.startswith('test/') and rel.endswith('.json')):
+        values = json_strings(read(context.root / rel))
+        if values is None:
+            yield context.root / rel, 1, 'a JSON file in test/ that is not valid JSON cannot be checked for SQL or management paths'
+            continue
+        for value, line in values:
+            if SQL.search(value) or API.search(value):
+                yield context.root / rel, line, ('SQL or a management API path in a test fixture: build the answer from a '
+                                                 f'module in {CONTRACTS}, which a container test checks against the real service')
     for rel in fakes:
         for entry in parsed[rel]['strings']:
             if SQL.search(entry['text']) or API.search(entry['text']):
