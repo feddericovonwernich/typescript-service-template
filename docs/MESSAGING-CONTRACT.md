@@ -20,19 +20,20 @@ That topology did not provide cross-service event routing: independent consumers
 
 ## Migrating a legacy Rust service
 
-The steps are implemented and tested in `interop/legacy-migration/` ([ADR-008](decisions/ADR-008-migrate-legacy-rust-state-to-the-owning-service.md)):
+The steps are implemented and tested in `interop/legacy-migration/` ([ADR-008](decisions/ADR-008-migrate-legacy-rust-state-to-the-owning-service.md)). They apply when exactly one legacy service used the virtual host; the legacy queues record no owner, so shared queues need their ownership resolved by hand.
 
-1. Stop every legacy producer and consumer of `service.messages`. The migration refuses while a legacy queue has a consumer.
-2. Declare each subscriber's queue and bindings on `service.events`, and the migrating service's own topology. The current Rust release starts its outbox dispatcher as soon as it runs, so do not start it yet. Declare its topology the way the harness does, through `RabbitMqPublisher::connect`, which declares the queues and bindings without dispatching.
-3. Check the pending outbox: `checkLegacyOutbox` refuses while a pending topic matches no binding. Add the missing subscriber, or resolve those rows by hand.
-4. Move the queues with `migrateLegacyQueues`:
-   - Primary and retry messages go unchanged (ID, type, headers including `x-service-retry-count`, bytes) to `service.<identity>.messages`.
-   - Dead letters go to `service.<identity>.messages.dead`.
-   - Each message is acknowledged only after its copy is confirmed and routed.
-   - The legacy queues are then deleted, but only when empty and idle.
-5. Start the current Rust release. Its dispatcher publishes the pending `outbox_messages` rows (same table) to `service.events`, and its consumer handles the migrated messages.
+1. Stop the legacy service. The migration refuses while a legacy queue has a consumer or unacknowledged deliveries. The legacy consumer used `basic.get`, which only management statistics show, so this check lags by up to one statistics interval.
+2. Declare each subscriber's queue and bindings on `service.events`, and the migrating service's own topology. The current Rust release starts its outbox dispatcher as soon as it runs and has no declare-only mode, so do not start it yet. Call `RabbitMqPublisher::connect` once, as the harness does.
+3. Check the pending outbox with `checkLegacyOutbox`. It refuses rows that break the current envelope rules, and topics that match no binding. Pending rows become new-topology events: they reach the services bound to their topic, not the legacy consumers.
+4. Move the queues with `migrateLegacyQueues` (`soleLegacyService: true`):
+   - Primary and retry messages go to `service.<identity>.messages`, and dead letters to `service.<identity>.messages.dead`.
+   - Each copy keeps the ID, type, bytes and properties, with equal header values.
+   - Each legacy message is acknowledged only after its copy is confirmed and routed.
+   - The run stops on a message the current services would misread, or one that carries `CC`/`BCC`, and leaves it in place.
+   - The legacy queues are deleted only when empty and idle.
+5. Start the current Rust release. Its dispatcher publishes the pending `outbox_messages` rows (the same table) to `service.events`. Migrated messages are handled only if the service runs `serve_with_consumer` with its real handler; the default `serve` does not consume.
 
-Already-dispatched messages go to their owning service rather than through the exchange, because republishing by type would give copies to services that never subscribed to them under the legacy topology.
+Already-dispatched messages go to their owner rather than through the exchange, because republishing them by type would hand them to services that never received them under the legacy topology.
 
 ## Operational constraints and tradeoffs
 

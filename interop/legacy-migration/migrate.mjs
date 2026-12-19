@@ -1,7 +1,9 @@
 // Moves a stopped legacy Rust service's broker and outbox state onto the shared
-// topology (docs/MESSAGING-CONTRACT.md). Each step refuses rather than guess:
-// a message is acknowledged on the legacy side only after the broker confirms
-// and routes its unchanged copy, and nothing is ever discarded.
+// topology (docs/MESSAGING-CONTRACT.md, ADR-008). Each step refuses rather than
+// guess. A legacy message is acknowledged only after the broker confirms and
+// routes its copy, which keeps the ID, type, bytes and other properties.
+// Header values stay equal but are re-encoded by amqplib: integer widths can
+// shrink, and long strings must be UTF-8.
 
 export const LEGACY_QUEUES = Object.freeze({
   primary: 'service.messages',
@@ -11,6 +13,13 @@ export const LEGACY_QUEUES = Object.freeze({
 
 const PROPERTIES = ['contentType', 'contentEncoding', 'headers', 'deliveryMode', 'priority', 'correlationId',
   'replyTo', 'expiration', 'messageId', 'timestamp', 'type', 'userId', 'appId'];
+
+// The current Rust and TypeScript envelope rules.
+export function envelopeProblem(id, type) {
+  if (!id || Buffer.byteLength(id) > 255 || id.includes('\0')) return 'invalid message ID';
+  if (!type || Buffer.byteLength(type) > 255 || /[\0*#]/.test(type)) return 'invalid event type';
+  return undefined;
+}
 
 function managementRequest(managementUrl) {
   const base = new URL(managementUrl);
@@ -35,45 +44,82 @@ export function topicMatches(pattern, key) {
   return match(pattern.split('.'), key.split('.'));
 }
 
-/** Pending legacy outbox rows publish to service.events once the new service starts; refuse while a topic has no subscriber. */
+/**
+ * Pending legacy outbox rows are published to service.events by the current Rust
+ * dispatcher, as new-topology events (ADR-008). Refuse while a row would fail the
+ * current envelope rules or reach no subscriber.
+ */
 export async function checkLegacyOutbox({ pool, managementUrl, vhost = '/' }) {
   const get = managementRequest(managementUrl);
-  const { rows } = await pool.query(
-    "SELECT topic, count(*)::int AS count FROM outbox_messages WHERE state = 'pending' GROUP BY topic ORDER BY topic");
-  const bindings = (await get(`/api/exchanges/${encodeURIComponent(vhost)}/service.events/bindings/source`)) ?? [];
+  const { rows } = await pool.query("SELECT message_id, topic FROM outbox_messages WHERE state = 'pending' ORDER BY created_at, message_id");
+  const invalid = rows.filter((row) => envelopeProblem(row.message_id, row.topic)).map((row) => row.message_id);
+  if (invalid.length > 0) throw new Error(`pending outbox rows break the current envelope rules: ${invalid.join(', ')}`);
+  const bindings = await get(`/api/exchanges/${encodeURIComponent(vhost)}/service.events/bindings/source`);
+  if (!bindings) throw new Error('service.events does not exist; declare the subscribers first');
   const keys = bindings.filter((binding) => binding.destination_type === 'queue').map((binding) => binding.routing_key);
-  const unbound = rows.filter((row) => !keys.some((key) => topicMatches(key, row.topic))).map((row) => row.topic);
+  const topics = [...new Set(rows.map((row) => row.topic))].sort();
+  const unbound = topics.filter((topic) => !keys.some((key) => topicMatches(key, topic)));
   if (unbound.length > 0)
     throw new Error(`pending outbox topics have no subscriber binding on service.events: ${unbound.join(', ')}`);
-  return { pending: rows.reduce((sum, row) => sum + row.count, 0), topics: rows.map((row) => row.topic) };
+  return { pending: rows.length, topics };
 }
 
-/** Moves legacy primary and retry messages to the service's new primary queue and dead letters to its new dead-letter queue, then retires the legacy queues. */
-export async function migrateLegacyQueues({ connection, target }) {
+/**
+ * Moves legacy primary and retry messages to target.primary and dead letters to
+ * target.dead, then retires the legacy queues. The legacy queues are shared by
+ * every legacy service on the virtual host and record no owner, so the caller
+ * must confirm that exactly one legacy service used them (soleLegacyService).
+ */
+export async function migrateLegacyQueues({ connection, managementUrl, vhost = '/', target, soleLegacyService, statisticsIntervalMs = 5000 }) {
+  if (soleLegacyService !== true)
+    throw new Error('confirm that exactly one legacy service used this virtual host (soleLegacyService: true); otherwise resolve ownership by hand');
+  const get = managementRequest(managementUrl);
   const probe = async (queue) => {
     const channel = await connection.createChannel();
     channel.on('error', () => {});
-    try { return await channel.checkQueue(queue); } catch { return undefined; } finally { await channel.close().catch(() => {}); }
+    try {
+      return await channel.checkQueue(queue);
+    } catch (error) {
+      if (error?.code === 404) return undefined;
+      throw error;
+    } finally {
+      await channel.close().catch(() => {});
+    }
   };
-  const legacy = {};
-  for (const [name, queue] of Object.entries(LEGACY_QUEUES)) {
-    legacy[name] = await probe(queue);
-    if (legacy[name]?.consumerCount > 0) throw new Error(`${queue} still has consumers; stop the legacy service first`);
-  }
+  const idle = async (queue) => {
+    const state = await probe(queue);
+    if (!state) return undefined;
+    const stats = await get(`/api/queues/${encodeURIComponent(vhost)}/${encodeURIComponent(queue)}`);
+    const unacknowledged = stats?.messages_unacknowledged ?? 0;
+    if (state.consumerCount > 0 || unacknowledged > 0)
+      throw new Error(`${queue} still has consumers or unacknowledged deliveries; stop the legacy service first`);
+    return state;
+  };
   for (const queue of [target.primary, target.dead])
-    if (!(await probe(queue))) throw new Error(`${queue} does not exist; start the new service's topology first`);
+    if (!(await probe(queue))) throw new Error(`${queue} does not exist; declare the new service's topology first`);
+  // The legacy consumer used basic.get, so a running one has no registered
+  // consumer, and AMQP cannot see its unacknowledged deliveries; only management
+  // statistics can. They lag by up to the broker's collection interval
+  // (collect_statistics_interval, 5 s by default), so wait that long first.
+  // This is a backstop: the precondition is that the legacy service has stopped,
+  // and closing its connections requeues anything it had not acknowledged.
+  await new Promise((resolve) => setTimeout(resolve, statisticsIntervalMs));
+  const legacy = {};
+  for (const [name, queue] of Object.entries(LEGACY_QUEUES)) legacy[name] = await idle(queue);
 
   const channel = await connection.createConfirmChannel();
   let channelError;
   channel.on('error', (error) => { channelError = error; });
   const moved = [];
-  const move = async (from, to, requireIdentity) => {
+  const move = async (from, to, checkEnvelope) => {
     let count = 0;
     for (let message; (message = await channel.get(from, { noAck: false })); count++) {
-      const { messageId, type } = message.properties;
-      if (requireIdentity && (!messageId || !type)) {
+      const { messageId, type, headers } = message.properties;
+      const problem = (headers && ('CC' in headers || 'BCC' in headers) && 'sender-selected routing headers (CC/BCC)')
+        || (checkEnvelope && envelopeProblem(messageId, type));
+      if (problem) {
         channel.nack(message, false, true);
-        throw new Error(`${from} holds a message without an ID or type; resolve it by hand`);
+        throw new Error(`${from} holds a message with ${problem}; resolve it by hand`);
       }
       const properties = Object.fromEntries(PROPERTIES.filter((key) => message.properties[key] !== undefined)
         .map((key) => [key, message.properties[key]]));
@@ -121,9 +167,9 @@ async function publishConfirmed(channel, queue, content, properties) {
   const onReturn = (message) => { if (message.fields.routingKey === queue && message.properties.messageId === properties.messageId) returned = true; };
   channel.on('return', onReturn);
   try {
+    // RabbitMQ sends basic.return before the confirmation, so it is seen by the time this resolves.
     await new Promise((resolve, reject) => channel.sendToQueue(queue, content, { ...properties, persistent: true, mandatory: true },
       (error) => (error ? reject(error) : resolve())));
-    await new Promise((resolve) => setImmediate(resolve));
     if (returned) throw new Error(`RabbitMQ returned a message for ${queue}`);
   } finally {
     channel.removeListener('return', onReturn);

@@ -12,7 +12,7 @@ const { RabbitMQContainer } = require('@testcontainers/rabbitmq');
 const amqp = require('amqplib');
 const pg = require('pg');
 const load = (name) => import(pathToFileURL(path.join(ts, 'dist', name)).href);
-const { declareTopology } = await load('adapters/outbound/rabbitmq/messaging.js');
+const { declareTopology, publishConfirmed } = await load('adapters/outbound/rabbitmq/messaging.js');
 const { verifyNoExtraBindings } = await load('adapters/inbound/messaging/policy.js');
 const { queueNames } = await load('application/messaging/contract.js');
 
@@ -60,34 +60,66 @@ try {
   channel = await connection.createConfirmChannel();
   const pendingBefore = (await pool.query("SELECT message_id FROM outbox_messages WHERE state = 'pending' ORDER BY message_id")).rows.map((row) => row.message_id);
   assert.deepEqual(pendingBefore, ['pending-1', 'pending-2', 'pending-3']);
+  // A legacy crash after publishing and before committing "sent" leaves a row both queued and pending.
+  await pool.query("UPDATE outbox_messages SET state = 'pending', sent_at = NULL WHERE message_id = 'queued-1'");
 
   // 2. Subscribers and the new service declare the shared topology before any producer emits.
   for (const [identity, bindings] of [['billing', ['orders.created', 'orders.paid']]])
     await declareTopology(channel, identity, bindings, () => verifyNoExtraBindings(management, '/', identity, bindings), 60000);
   await runRust(rust, 'current', 'declare', env);
 
-  // 3. Pending outbox rows: refuse while a topic would reach no subscriber.
+  // 3. Pending outbox rows: refuse while a row breaks the current envelope rules or would reach no subscriber.
+  await pool.query("INSERT INTO outbox_messages (message_id, topic, payload) VALUES ('bad-topic', 'orders.#', '')");
+  await assert.rejects(checkLegacyOutbox({ pool, managementUrl: management }), /envelope rules: bad-topic/);
+  await pool.query("DELETE FROM outbox_messages WHERE message_id = 'bad-topic'");
   await assert.rejects(checkLegacyOutbox({ pool, managementUrl: management }), /orders\.refunded/);
   await declareTopology(channel, 'audit', ['orders.refunded'], () => verifyNoExtraBindings(management, '/', 'audit', ['orders.refunded']), 60000);
-  assert.deepEqual(await checkLegacyOutbox({ pool, managementUrl: management }), { pending: 3, topics: ['orders.created', 'orders.paid', 'orders.refunded'] });
+  assert.deepEqual(await checkLegacyOutbox({ pool, managementUrl: management }), { pending: 4, topics: ['orders.created', 'orders.paid', 'orders.refunded'] });
 
-  // 4. Legacy queues: refuse while a legacy consumer is attached, then move and retire.
+  // 4. Legacy queues.
   const orders = queueNames('orders');
+  // No legacy client is connected in this harness, so most runs skip the wait for fresh statistics.
+  const migrate = (options = {}) => migrateLegacyQueues({ connection, managementUrl: management, target: orders, soleLegacyService: true, statisticsIntervalMs: 0, ...options });
+  await assert.rejects(migrate({ soleLegacyService: undefined }), /exactly one legacy service/);
+  await assert.rejects(migrate({ target: queueNames('nobody') }), /does not exist/);
+  // A registered consumer, and a basic.get delivery not yet acknowledged (how the legacy consumer worked).
   const lingering = await connection.createChannel();
   await lingering.prefetch(1);
   await lingering.consume(LEGACY_QUEUES.dead, () => {}, { noAck: false });
-  await assert.rejects(migrateLegacyQueues({ connection, target: orders }), /still has consumers/);
+  await assert.rejects(migrate(), /still has consumers/);
   await lingering.close();
-  const report = await migrateLegacyQueues({ connection, target: orders });
+  const getter = await connection.createChannel();
+  assert.ok(await getter.get(LEGACY_QUEUES.dead, { noAck: false }));
+  await assert.rejects(migrate({ statisticsIntervalMs: 6000 }), /unacknowledged/); // the broker's default interval is 5 s
+  await getter.close(); // closing requeues the delivery; let the statistics catch up
+  await new Promise((resolve) => setTimeout(resolve, 6000));
+  // Messages the current services would misread stop the run where they are; an operator resolves them.
+  const legacyPublish = (queue, id, type, headers) => publishConfirmed(channel, '', queue, payload(id ?? 'none'),
+    { ...(id && { messageId: id }), ...(type && { type }), headers: { 'x-service-retry-count': 0, ...headers } });
+  for (const [id, type, headers, refusal] of [
+    [undefined, 'orders.created', {}, /invalid message ID/],
+    ['wildcard', 'orders.*', {}, /invalid event type/],
+    ['copied', 'orders.created', { CC: ['no-such-queue'] }, /CC\/BCC/],
+  ]) {
+    await legacyPublish(LEGACY_QUEUES.primary, id, type, headers);
+    await assert.rejects(migrate(), refusal);
+    const left = await drain(channel, LEGACY_QUEUES.primary);
+    assert.deepEqual(left.map((m) => m.properties.messageId), [id], 'only the refused message is left, and it is resolved by hand');
+  }
+  // A retry still waiting when the migration runs (the legacy retry TTL is one second).
+  await legacyPublish(LEGACY_QUEUES.retry, 'retry-waiting', 'orders.created', { 'x-service-retry-count': 2 });
+  const report = await migrate();
   assert.deepEqual(report.retired, [LEGACY_QUEUES.retry, LEGACY_QUEUES.primary, LEGACY_QUEUES.dead]);
-  assert.deepEqual(report.moved.map((item) => [item.messageId ?? '(no id)', item.to]).sort(), [
-    ['(no id)', orders.dead], ['dead', orders.dead], ['queued-1', orders.primary], ['queued-2', orders.primary], ['retried', orders.primary]]);
+  assert.deepEqual(report.moved.map((item) => [item.messageId ?? '(no id)', item.from, item.to]).sort(), [
+    ['(no id)', LEGACY_QUEUES.dead, orders.dead], ['dead', LEGACY_QUEUES.dead, orders.dead],
+    ['retry-waiting', LEGACY_QUEUES.retry, orders.primary]]);
   // What arrived, not what was sent: the same ID, type, retry count and bytes.
   const sort = (rows) => rows.sort((a, b) => a[0].localeCompare(b[0]));
   assert.deepEqual(sort((await peek(channel, orders.primary)).map(describe)), [
     ['queued-1', 'orders.created', 0, payload('queued-1')],
     ['queued-2', 'orders.paid', 0, payload('queued-2')],
     ['retried', 'orders.created', 1, payload('retried')],
+    ['retry-waiting', 'orders.created', 2, payload('retry-waiting')],
   ]);
   assert.deepEqual(sort((await peek(channel, orders.dead)).map(describe)), [
     ['(no id)', 'orders.created', undefined, Buffer.from('no-id')],
@@ -103,16 +135,19 @@ try {
   await pool.query('CREATE TABLE migration_effects (id text PRIMARY KEY, topic text NOT NULL)');
   await runRust(rust, 'current', 'run', env);
   const effects = (await pool.query('SELECT id, topic FROM migration_effects ORDER BY id')).rows;
+  // queued-1 arrives twice (moved, and republished from its pending row); the inbox applies it once.
   assert.deepEqual(effects, [
     { id: 'pending-1', topic: 'orders.created' },
     { id: 'queued-1', topic: 'orders.created' },
     { id: 'queued-2', topic: 'orders.paid' },
     { id: 'retried', topic: 'orders.created' },
+    { id: 'retry-waiting', topic: 'orders.created' },
   ]);
   assert.equal((await pool.query("SELECT count(*)::int AS count FROM outbox_messages WHERE state = 'pending'")).rows[0].count, 0);
   const billing = await drain(channel, queueNames('billing').primary);
-  assert.deepEqual(billing.map((m) => [m.properties.messageId, m.properties.type, m.content]),
-    [['pending-1', 'orders.created', payload('pending-1')], ['pending-2', 'orders.paid', payload('pending-2')]]);
+  // The contract gives no ordering guarantee across outbox rows.
+  assert.deepEqual(billing.map((m) => [m.properties.messageId, m.properties.type, m.content]).sort((a, b) => a[0].localeCompare(b[0])),
+    [['pending-1', 'orders.created', payload('pending-1')], ['pending-2', 'orders.paid', payload('pending-2')], ['queued-1', 'orders.created', payload('queued-1')]]);
   const audit = await drain(channel, queueNames('audit').primary);
   assert.deepEqual(audit.map((m) => [m.properties.messageId, m.content]), [['pending-3', payload('pending-3')]]);
   assert.equal((await peek(channel, orders.dead)).length, 2, 'dead letters stay for inspection');
