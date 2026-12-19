@@ -33,6 +33,7 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Incident:** the architecture rules (`architecture-boundaries`) match paths: `src/domain/`, `src/application/`, `src/adapters/inbound|outbound/`. Code placed anywhere else in `src/` escapes them silently, so the layout fixes where each layer lives.
 - **Comply:** put the file where `layout` in `guards/config.json` allows it. A new kind of thing gets its place in the layout, with a Changed line here, in the same change.
 - **Changed:** local-mutation-unit-tests, 2026-12-19, `test/` now allows a `unit/` folder (holding only test files) for the fast tests that mutation testing runs, so container tests never run once per mutant (#14, ADR-009).
+- **Changed:** local-fake-contract-parity, 2026-12-19, `test/` now allows a `contracts/` folder (holding only modules) for what the fakes assume about PostgreSQL and RabbitMQ, which container tests check against the real services (`fake-contracts-verified`, ADR-010).
 
 ### agent-skills-discoverable
 - **Scope:** repo
@@ -90,5 +91,12 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Prevents:** a test in `test/unit/` that starts PostgreSQL or RabbitMQ through Testcontainers.
 - **Incident:** the first full mutation run on this template ran every mutant against the container tests: 36 minutes on 23 parallel test runners, and the CI run was cancelled after nearly three hours (#14). Mutation now runs only `test/unit/`, so one container test there would bring that cost back for every mutant. That first run also left 116 Testcontainers brokers running after Stryker killed its timed-out runners.
 - **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it. Not caught: a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
+
+### fake-contracts-verified
+- **Scope:** tests
+- **Added:** local-fake-contract-parity, 2026-12-19
+- **Prevents:** a fake (a test in `test/unit/` or a helper elsewhere in `test/`) that assumes SQL or a RabbitMQ management API path or response that no container test checks against the real service.
+- **Incident:** the fast tests behind mutation testing (ADR-009) replace PostgreSQL and the RabbitMQ management API with fakes that wrote the exact SQL, the management paths and the response shapes inline. Nothing compared those with the real services, so a wrong assumption would pass every fast test, and the central gate's coverage threshold no longer needed the container tests at all (service-workflows#31).
+- **Comply:** take SQL and management API paths and healthy responses in fakes from a module in `test/contracts/`. Import every name a fake takes from that module in a container test directly in `test/`, and check it against the real service (`postgres-messaging` prepares each statement; `rabbitmq-management` asks a real broker). Build negative cases by overriding a contract's healthy answer; a deliberately malformed answer without SQL or a path may stay inline. The rule reads tests with the service's own TypeScript parser (`guards/rules/js_facts.mjs`; install dependencies first, or it refuses): only runtime imports count (declarations, `import()`, `require()` and re-exports, not comments, strings or type-only imports), with paths resolved, and every string, template and regular-expression literal in a fake, except test titles, is searched for SQL (any case) and `api/` paths, as are the strings of JSON files in `test/`. A regular expression is read as roughly the text it matches, and a `require`, `test` or `it` the file declares itself is not taken for the real one. Not caught: a home-made `createRequire`, a string passed first to a call chained off `test`, `it` or `describe` (read as a title), a container test that imports a contract without asserting it, a healthy answer built inline without a path or SQL, SQL assembled from pieces, and other assumptions a fake makes, such as amqplib channel behaviour. Review those.
 
 ## Retired

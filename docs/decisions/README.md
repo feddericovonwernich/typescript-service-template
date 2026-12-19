@@ -36,3 +36,4 @@ Records are append-only. To change a decision, write a new record that supersede
 - [ADR-007](ADR-007-branch-dispatch-publishes-only-its-branch-tag.md): a branch dispatch publishes only its `branch-<slug>-<sha>` tag, never `sha-<sha>`
 - [ADR-008](ADR-008-migrate-legacy-rust-state-to-the-owning-service.md): legacy Rust queue state moves to its single owner's queues; pending outbox rows become new-topology events once bound
 - [ADR-009](ADR-009-mutation-runs-the-fast-tests-only.md): mutation testing runs only the container-free tests in `template/test/unit/`, against every production file
+- [ADR-010](ADR-010-fakes-take-their-assumptions-from-checked-contracts.md): fakes take SQL and management API assumptions from `template/test/contracts/`, which container tests check against the real services

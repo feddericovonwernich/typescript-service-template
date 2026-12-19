@@ -4,6 +4,13 @@ import {
   redriveOne,
 } from "../../src/adapters/inbound/messaging/consumer.ts";
 import { HandlerFailure } from "../../src/application/messaging/ports.ts";
+import {
+  binding,
+  connection,
+  paths,
+  retryQueue,
+  streamQueueFlag,
+} from "../contracts/rabbitmq-management.mjs";
 
 const content = Buffer.from("event bytes");
 const message = (properties = {}) => ({
@@ -25,26 +32,12 @@ const queues = {
 };
 
 // consume() checks the broker through the management API before it subscribes.
+const retryPath = paths.queue("/", queues.retry);
 const management = {
-  "/api/connections": () => [
-    { client_properties: { connection_name: "svc" }, vhost: "/" },
-  ],
-  "/api/feature-flags": () => [{ name: "stream_queue", state: "enabled" }],
-  "/api/queues/%2F/service.orders-api.messages.retry": () => ({
-    arguments: {
-      "x-queue-type": "quorum",
-      "x-dead-letter-exchange": "",
-      "x-dead-letter-routing-key": queues.primary,
-    },
-    effective_policy_definition: {
-      "dead-letter-strategy": "at-least-once",
-      overflow: "reject-publish",
-      "dead-letter-exchange": "",
-    },
-  }),
-  "/api/queues/%2F/service.orders-api.messages/bindings": () => [
-    { source: "service.events", routing_key: "order.created", arguments: {} },
-  ],
+  [paths.connections]: () => [connection("svc")],
+  [paths.featureFlags]: () => [streamQueueFlag],
+  [retryPath]: () => retryQueue(queues.primary),
+  [paths.bindings("/", queues.primary)]: () => [binding("order.created")],
 };
 let requests;
 beforeEach(() => {
@@ -99,10 +92,10 @@ test("subscribes one delivery at a time after checking the broker", async () => 
   const { log, start } = subscriber();
   await expect(start()).resolves.toBe("ctag-1");
   expect(requests).toEqual([
-    "/api/connections",
-    "/api/feature-flags",
-    "/api/queues/%2F/service.orders-api.messages.retry",
-    "/api/queues/%2F/service.orders-api.messages/bindings",
+    paths.connections,
+    paths.featureFlags,
+    retryPath,
+    paths.bindings("/", queues.primary),
   ]);
   expect(log).toEqual([
     ["prefetch", 1],
@@ -111,9 +104,8 @@ test("subscribes one delivery at a time after checking the broker", async () => 
 });
 
 test("does not subscribe when the broker check fails", async () => {
-  const retryQueue =
-    management["/api/queues/%2F/service.orders-api.messages.retry"];
-  management["/api/queues/%2F/service.orders-api.messages.retry"] = () => ({});
+  const healthy = management[retryPath];
+  management[retryPath] = () => ({});
   try {
     const { channel, start } = subscriber();
     await expect(start()).rejects.toThrow(
@@ -122,8 +114,7 @@ test("does not subscribe when the broker check fails", async () => {
     expect(channel.prefetch).not.toHaveBeenCalled();
     expect(channel.consume).not.toHaveBeenCalled();
   } finally {
-    management["/api/queues/%2F/service.orders-api.messages.retry"] =
-      retryQueue;
+    management[retryPath] = healthy;
   }
 });
 
@@ -142,12 +133,12 @@ test("handles deliveries and re-checks the broker around each retry", async () =
   expect(channel.ack.mock.calls[1][0]).toBe(retried);
   expect(services.publish.mock.calls[0][1]).toBe(queues.retry);
   expect(requests).toEqual([
-    "/api/connections",
-    "/api/feature-flags",
-    "/api/queues/%2F/service.orders-api.messages.retry",
-    "/api/connections",
-    "/api/feature-flags",
-    "/api/queues/%2F/service.orders-api.messages.retry",
+    paths.connections,
+    paths.featureFlags,
+    retryPath,
+    paths.connections,
+    paths.featureFlags,
+    retryPath,
   ]);
 });
 

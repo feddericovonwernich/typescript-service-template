@@ -76,11 +76,16 @@
       "*.test.mjs",
       "*.test.ts",
       "support/",
-      "unit/"
+      "unit/",
+      "contracts/"
     ],
     "test/unit": [
       "*.test.mjs",
       "*.test.ts"
+    ],
+    "test/contracts": [
+      "*.mjs",
+      "*.ts"
     ],
     "src/contracts": [
       "generated/"

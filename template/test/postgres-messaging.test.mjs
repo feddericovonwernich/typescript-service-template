@@ -7,27 +7,8 @@ import {
   dispatchOne,
   inInboxTransaction,
 } from "../src/adapters/outbound/postgres/messaging.ts";
+import { sql } from "./contracts/postgres.mjs";
 
-import {
-  queueNames,
-  validateEvent,
-} from "../src/application/messaging/contract.ts";
-
-test("rejects IDs and types that cannot be represented as AMQP short strings", () => {
-  const event = { id: "id", type: "event", payload: Buffer.alloc(0) };
-  expect(() => validateEvent({ ...event, id: "bad\0id" })).toThrow();
-  expect(() => validateEvent({ ...event, type: "é".repeat(128) })).toThrow();
-});
-test("service identities match the generator contract", () => {
-  expect(queueNames("a".repeat(214)).primary).toBe(
-    `service.${"a".repeat(214)}.messages`,
-  );
-  expect(() => queueNames("a".repeat(215))).toThrow();
-  expect(() => queueNames("service_name")).toThrow();
-  expect(queueNames("service-name").primary).toBe(
-    "service.service-name.messages",
-  );
-});
 test("outbox and inbox follow domain transaction boundaries and recover failed dispatch", async () => {
   const postgres = await new PostgreSqlContainer(
     "postgres:17.2-alpine",
@@ -40,6 +21,15 @@ test("outbox and inbox follow domain transaction boundaries and recover failed d
         "utf8",
       ),
     );
+    // Every statement the fast tests expect the adapters to send is valid
+    // against the migrated schema (PREPARE resolves tables, columns and types).
+    for (const [name, text] of Object.entries(sql)) {
+      await pool.query(`PREPARE parity_${name} AS ${text}`);
+      await pool.query(`DEALLOCATE parity_${name}`);
+    }
+    await expect(
+      pool.query("PREPARE parity_broken AS SELECT missing FROM message_outbox"),
+    ).rejects.toThrow("missing");
     await pool.query("CREATE TABLE effects (id text PRIMARY KEY)");
     const event = {
       id: "one",

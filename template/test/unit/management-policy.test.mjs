@@ -5,6 +5,14 @@ import {
   verifyNoExtraBindings,
   verifyRetryPolicy,
 } from "../../src/adapters/inbound/messaging/policy.ts";
+import {
+  binding as serviceBinding,
+  connection,
+  defaultExchangeBinding,
+  paths,
+  retryQueue as healthyRetryQueue,
+  streamQueueFlag,
+} from "../contracts/rabbitmq-management.mjs";
 
 const managementUrl = "http://guest%40ops:p%3Ass@mgmt.test:15672";
 const identityError =
@@ -12,10 +20,12 @@ const identityError =
 const retryError = "RabbitMQ retry policy verification failed";
 const bindingError =
   "RabbitMQ binding verification failed; coordinate replicas and reconcile service.events bindings before startup";
-const connectionsPath = "/api/connections";
-const flagsPath = "/api/feature-flags";
-const retryPath = "/api/queues/%2F/service.orders-api.messages.retry";
-const bindingsPath = "/api/queues/%2F/service.orders-api.messages/bindings";
+const primary = "service.orders-api.messages";
+const connectionsPath = paths.connections;
+const flagsPath = paths.featureFlags;
+const retryPath = paths.queue("/", `${primary}.retry`);
+const bindingsPath = paths.bindings("/", primary);
+const managementOrigin = "http://mgmt.test:15672";
 
 // Each route answers its responses in turn, repeating the last one. A function
 // response runs first (to move the clock); a number is an HTTP status.
@@ -50,16 +60,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const connection = (name, vhost = "/") => ({
-  client_properties: { connection_name: name },
-  vhost,
-});
-
 test("authenticates with decoded credentials kept out of the URL", async () => {
   const calls = management({ [connectionsPath]: [[connection("svc")]] });
   await verifyBrokerIdentity(managementUrl, "svc", "/");
   expect(calls).toHaveLength(1);
-  expect(calls[0].url).toBe("http://mgmt.test:15672/api/connections");
+  expect(calls[0].url).toBe(managementOrigin + connectionsPath);
   expect(calls[0].init.headers).toEqual({
     authorization: `Basic ${Buffer.from("guest@ops:p:ss").toString("base64")}`,
   });
@@ -124,24 +129,16 @@ test("identity check waits at most 15 seconds for the connection", async () => {
   expect(calls).toHaveLength(2);
 });
 
-const queueArguments = {
-  "x-queue-type": "quorum",
-  "x-dead-letter-exchange": "",
-  "x-dead-letter-routing-key": "service.orders-api.messages",
-};
-const retryPolicy = {
-  "dead-letter-strategy": "at-least-once",
-  overflow: "reject-publish",
-  "dead-letter-exchange": "",
-};
+// The healthy answer comes from the checked contract; overrides make the negative cases.
+const healthy = healthyRetryQueue(primary);
+const queueArguments = healthy.arguments;
+const retryPolicy = healthy.effective_policy_definition;
 const retryQueue = (args = {}, policy = {}) => ({
+  ...healthy,
   arguments: { ...queueArguments, ...args },
   effective_policy_definition: { ...retryPolicy, ...policy },
 });
-const flags = [
-  { name: "other", state: "enabled" },
-  { name: "stream_queue", state: "enabled" },
-];
+const flags = [{ name: "other", state: "enabled" }, streamQueueFlag];
 
 test("accepts a quorum retry queue under the at-least-once policy", async () => {
   const calls = management({
@@ -155,8 +152,8 @@ test("accepts a quorum retry queue under the at-least-once policy", async () => 
   });
   await verifyRetryPolicy(managementUrl, "/", "orders-api");
   expect(calls.map((call) => call.url)).toEqual([
-    "http://mgmt.test:15672/api/feature-flags",
-    "http://mgmt.test:15672/api/queues/%2F/service.orders-api.messages.retry",
+    managementOrigin + flagsPath,
+    managementOrigin + retryPath,
   ]);
 });
 
@@ -272,17 +269,8 @@ test("retry check waits at most 10 seconds", async () => {
   }
 });
 
-const binding = (key, extra = {}) => ({
-  source: "service.events",
-  routing_key: key,
-  arguments: {},
-  ...extra,
-});
-const defaultBinding = {
-  source: "",
-  routing_key: "service.orders-api.messages",
-  arguments: {},
-};
+const binding = (key, extra = {}) => ({ ...serviceBinding(key), ...extra });
+const defaultBinding = defaultExchangeBinding(primary);
 
 test("accepts exactly the configured service.events bindings", async () => {
   const calls = management({
@@ -295,7 +283,7 @@ test("accepts exactly the configured service.events bindings", async () => {
     "payment.*",
   ]);
   expect(calls.map((call) => call.url)).toEqual([
-    "http://mgmt.test:15672/api/queues/%2F/service.orders-api.messages/bindings",
+    managementOrigin + bindingsPath,
   ]);
 });
 
