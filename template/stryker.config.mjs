@@ -1,7 +1,8 @@
 export default {
   testRunner: "vitest",
   // pnpm keeps the runner out of Stryker's own folder, so its default
-  // "@stryker-mutator/*" plugin search finds nothing; name the plugin.
+  // "@stryker-mutator/*" plugin search finds nothing; name the plugin. This list
+  // replaces that search, so any other Stryker plugin (a checker, say) goes here too.
   plugins: ["@stryker-mutator/vitest-runner"],
   coverageAnalysis: "perTest",
   mutate: ["src/**/*.ts", "!src/contracts/generated/**"],
