@@ -1,6 +1,6 @@
 # TypeScript service
 
-This service owns one business area (a _bounded context_). It serves HTTP, stores its data in PostgreSQL, and exchanges Protobuf events with other services through RabbitMQ. [The service design](docs/DESIGN.md) explains how messaging works and what RabbitMQ must be set up with.
+This service owns one business area (a _bounded context_). It serves HTTP, stores its data in PostgreSQL, and exchanges Protobuf events with other services through RabbitMQ. [The service design](docs/DESIGN.md) explains how messaging works and what RabbitMQ must be set up with. To add your first endpoint or event handler, follow [Adding a feature](docs/ADDING-A-FEATURE.md).
 
 ## Quickstart
 
@@ -46,25 +46,25 @@ The URLs may contain credentials. The service never logs them; never commit them
 
 ## Where things live
 
-| Path                       | What                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`              | Entry point: reads the configuration and calls `runService`, or redrives dead letters.                        |
-| `src/startup.ts`           | Wires the adapters together: migrations, broker checks, HTTP, outbox and consumer.                            |
-| `src/app.ts`               | The HTTP app and its routes, including health.                                                                |
-| `src/config.ts`            | Reads and validates the environment variables.                                                                |
-| `src/telemetry.ts`         | OpenTelemetry setup.                                                                                          |
-| `src/domain/`              | Business rules. Not in the template; create it for your own. It never imports infrastructure.                 |
-| `src/application/`         | Use cases and the ports (interfaces) they need, such as the messaging ports. It never imports infrastructure. |
-| `src/adapters/inbound/`    | The RabbitMQ consumer and the broker checks.                                                                  |
-| `src/adapters/outbound/`   | PostgreSQL, and RabbitMQ publishing and the outbox.                                                           |
-| `src/contracts/generated/` | Code generated from `proto/` by `pnpm run proto:generate`. Not committed.                                     |
-| `migrations/`              | SQL migrations.                                                                                               |
-| `proto/`                   | Protobuf event contracts.                                                                                     |
-| `test/unit/`               | Fast tests with fakes, no containers.                                                                         |
-| `test/`                    | Container tests against real PostgreSQL and RabbitMQ.                                                         |
-| `test/contracts/`          | What the fakes assume about PostgreSQL and RabbitMQ. The container tests check it against the real services.  |
-| `guards/`                  | Repository guards. [The guard history](guards/HISTORY.md) explains each rule.                                 |
-| `docs/`                    | [The service design](docs/DESIGN.md) and [decision records](docs/decisions/README.md).                        |
+| Path                       | What                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/main.ts`              | Entry point: reads the configuration and calls `runService`, or redrives dead letters.                                               |
+| `src/startup.ts`           | Wires the adapters together: migrations, broker checks, HTTP, outbox and consumer.                                                   |
+| `src/app.ts`               | The HTTP app and its routes, including health.                                                                                       |
+| `src/config.ts`            | Reads and validates the environment variables.                                                                                       |
+| `src/telemetry.ts`         | OpenTelemetry setup.                                                                                                                 |
+| `src/domain/`              | Business rules. Not in the template; create it for your own. It never imports infrastructure.                                        |
+| `src/application/`         | Use cases and the ports (interfaces) they need, such as the messaging ports. It never imports infrastructure.                        |
+| `src/adapters/inbound/`    | The RabbitMQ consumer and the broker checks.                                                                                         |
+| `src/adapters/outbound/`   | PostgreSQL, and RabbitMQ publishing and the outbox.                                                                                  |
+| `src/contracts/generated/` | Code generated from `proto/` by `pnpm run proto:generate`. Not committed.                                                            |
+| `migrations/`              | SQL migrations.                                                                                                                      |
+| `proto/`                   | Protobuf event contracts.                                                                                                            |
+| `test/unit/`               | Fast tests with fakes, no containers.                                                                                                |
+| `test/`                    | Container tests against real PostgreSQL and RabbitMQ.                                                                                |
+| `test/contracts/`          | What the fakes assume about PostgreSQL and RabbitMQ. The container tests check it against the real services.                         |
+| `guards/`                  | Repository guards. [The guard history](guards/HISTORY.md) explains each rule.                                                        |
+| `docs/`                    | [The service design](docs/DESIGN.md), [adding a feature](docs/ADDING-A-FEATURE.md) and [decision records](docs/decisions/README.md). |
 
 ## Checks
 

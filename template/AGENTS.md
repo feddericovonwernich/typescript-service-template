@@ -24,6 +24,7 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 
 ## Implementation
 
+- For where a new endpoint, use case, handler, adapter, migration or test goes, follow the worked example in [docs/ADDING-A-FEATURE.md](docs/ADDING-A-FEATURE.md).
 - Preserve hexagonal dependency direction; the `architecture-boundaries` guard and the shared quality gate check it.
 - Prefer Testcontainers integration tests for service-boundary behavior through real HTTP/message adapters and persistence; they go directly in `test/`. Use unit tests for isolated domain decisions and fast edge cases. Cross-service journeys require a system-level harness.
 - Mutation testing of the production code runs only the fast tests in `test/unit/`, which use fakes and never start containers (the `no-containers-in-unit-tests` guard). Give new production code a test there too, or the mutation score drops.
