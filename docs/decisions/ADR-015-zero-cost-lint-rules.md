@@ -20,18 +20,18 @@ Measured on `src/` at 1001032, none of them had a hit, so adopting them now cost
 
 - **Both `src/` and the tests extend `stylisticTypeChecked`.** It makes agents and services write TypeScript one way.
 - **Both also get one shared set of rules (`sharedRules` in `eslint.config.mjs`):**
-  - `switch-exhaustiveness-check`, where a `default` counts as handling the rest of a union;
+  - `switch-exhaustiveness-check`, where a `default` does **not** count as handling a union's other members (a new event type would fall into it unnoticed), and a switch over a plain string or number needs a `default`;
   - `consistent-type-imports` and `no-import-type-side-effects`;
-  - `consistent-type-assertions` with `objectLiteralTypeAssertions: "never"`;
+  - `consistent-type-assertions` with object and array literal assertions refused. It does not refuse `as unknown as`, which tests use only for partial library fakes (ADR-014); the service code has none;
   - `no-shadow`, `default-param-last` and `no-param-reassign`;
   - `prefer-readonly`;
   - `require-array-sort-compare`.
-- **The tests also turn off `no-empty-function`** from the stylistic preset, because no-op callbacks stand in for ones a test ignores. This is the same reasoning as `require-await` in ADR-014.
 - **Where the rules flagged existing tests, the tests changed, not the rules:**
-  - Two message fakes now type their partial properties as `Partial<MessageProperties>` and cast only that part, so TypeScript still checks the fields they do give.
+  - No-op callbacks are written `() => undefined` instead of `() => {}` (`no-empty-function`).
+  - Two message fakes now cast only their partial `properties` (typed `Partial<MessageProperties>`) instead of the whole message, so TypeScript checks the rest of the message, and the property names and typed members they give.
   - A shadowing function name was renamed.
   - An index-only interface became a `Record`.
-- **`no-import-type-side-effects` assumes `verbatimModuleSyntax`,** which the compiler-flags issue (#48) turns on.
+- **`no-import-type-side-effects` is written for `verbatimModuleSyntax`,** which the compiler-flags issue (#48) proposes. Without that flag TypeScript removes such imports itself, so the rule only keeps the style ready for it.
 
 ## Consequences
 

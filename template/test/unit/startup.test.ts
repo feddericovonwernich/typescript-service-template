@@ -187,7 +187,7 @@ test("an already stopped service does nothing", async () => {
 async function started<UnitOfWork>(consumer?: ConsumerConfig<UnitOfWork>) {
   const stop = new AbortController();
   const running = runService(config, stop.signal, consumer);
-  running.catch(() => {});
+  running.catch(() => undefined);
   services.push({ stop, running });
   await vi.waitFor(() => {
     expect(names(state.log)).toContain("listen");

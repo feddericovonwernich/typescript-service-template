@@ -6,23 +6,39 @@ import tseslint from "typescript-eslint";
 // catches a mistake the presets let through. A lint error is fixed in the
 // code, not with an eslint-disable comment or a looser rule here.
 const sharedRules = {
-  // A new case of a union or enum that a switch silently does not handle.
+  // A new case of a union or enum that a switch silently does not handle. A
+  // `default` does not count as handling it (a new event type would fall into
+  // it unnoticed); a switch over a plain string or number needs a `default`.
   "@typescript-eslint/switch-exhaustiveness-check": [
     "error",
-    { considerDefaultExhaustiveForUnions: true },
+    {
+      considerDefaultExhaustiveForUnions: false,
+      requireDefaultForNonUnion: true,
+    },
   ],
   // Imports used only as types are written `import type`, so they are
   // erased and never load a module at runtime.
   "@typescript-eslint/consistent-type-imports": "error",
   "@typescript-eslint/no-import-type-side-effects": "error",
-  // `{ ... } as Order` compiles even when fields are missing.
+  // `{ ... } as Order` and `[{ ... }] as Order[]` compile even when fields
+  // are missing. (`as unknown as` is not refused here; tests use it only for
+  // partial library fakes, ADR-014.)
   "@typescript-eslint/consistent-type-assertions": [
     "error",
-    { assertionStyle: "as", objectLiteralTypeAssertions: "never" },
+    {
+      assertionStyle: "as",
+      objectLiteralTypeAssertions: "never",
+      arrayLiteralTypeAssertions: "never",
+    },
   ],
+  // An inner name hiding an outer one, so code reads the wrong variable.
   "@typescript-eslint/no-shadow": "error",
+  // A default before a required parameter can never be used by position.
   "@typescript-eslint/default-param-last": "error",
+  // Rebinding a parameter hides the value the caller passed. (Changing its
+  // properties is not caught here.)
   "no-param-reassign": "error",
+  // A private member never reassigned is marked `readonly`.
   "@typescript-eslint/prefer-readonly": "error",
   // Array.prototype.sort without a comparator sorts numbers as strings.
   "@typescript-eslint/require-array-sort-compare": "error",
@@ -65,10 +81,8 @@ export default tseslint.config(
     },
     rules: {
       ...sharedRules,
-      // Fakes implement async interfaces without awaiting anything, and
-      // no-op callbacks (`() => {}`) stand in for ones a test ignores.
+      // Fakes implement async interfaces without awaiting anything.
       "@typescript-eslint/require-await": "off",
-      "@typescript-eslint/no-empty-function": "off",
       "vitest/no-focused-tests": "error",
       "vitest/no-disabled-tests": "error",
       "vitest/expect-expect": "error",

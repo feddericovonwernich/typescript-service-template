@@ -61,7 +61,7 @@ test("outbox and inbox follow domain transaction boundaries and recover failed d
       }),
     ).toBe(true);
     expect(delivered).toEqual(event);
-    expect(await dispatchOne(pool, async () => {})).toBe(false);
+    expect(await dispatchOne(pool, async () => undefined)).toBe(false);
     const handler = async (
       tx: PoolClient,
       value: EventMessage,
