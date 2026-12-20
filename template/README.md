@@ -50,12 +50,12 @@ The URLs may contain credentials. The service never logs them; never commit them
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/main.ts`              | Entry point: reads the configuration and calls `runService`, or redrives dead letters.                                               |
 | `src/startup.ts`           | Wires the adapters together: migrations, broker checks, HTTP, outbox and consumer.                                                   |
-| `src/app.ts`               | The HTTP app and its routes, including health.                                                                                       |
+| `src/app.ts`               | The HTTP app, its health routes, and registration of every feature route.                                                            |
 | `src/config.ts`            | Reads and validates the environment variables.                                                                                       |
 | `src/telemetry.ts`         | OpenTelemetry setup.                                                                                                                 |
 | `src/domain/`              | Business rules. Not in the template; create it for your own. It never imports infrastructure.                                        |
 | `src/application/`         | Use cases and the ports (interfaces) they need, such as the messaging ports. It never imports infrastructure.                        |
-| `src/adapters/inbound/`    | The RabbitMQ consumer and the broker checks.                                                                                         |
+| `src/adapters/inbound/`    | The RabbitMQ consumer and the broker checks; feature HTTP routes in `http/routes.ts`.                                                |
 | `src/adapters/outbound/`   | PostgreSQL, and RabbitMQ publishing and the outbox.                                                                                  |
 | `src/contracts/generated/` | Code generated from `proto/` by `pnpm run proto:generate`. Not committed.                                                            |
 | `migrations/`              | SQL migrations.                                                                                                                      |

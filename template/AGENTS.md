@@ -14,7 +14,7 @@ Use only the sections relevant to the assigned task. This service is one DDD bou
 - Default startup runs HTTP and the outbox dispatcher. To consume messages, provide a real application `MessageHandler` and transaction-scoped unit-of-work factory to `runService`; never add a fake handler.
 - Messaging uses at-least-once delivery, per-service queues, a transactional inbox/outbox, retries and dead letters. Broker bindings and retry policy are checked before consuming; see `docs/DESIGN.md` for operational prerequisites and redrive.
 - Migrations are in `migrations/` and Protobuf contracts are in `proto/`. The shared gate compares Protobuf and OpenAPI against the trusted base revision when changing contracts.
-- Keep `createApp` in `src/app.ts` usable without live infrastructure; the shared gate generates OpenAPI from its route schemas for both the proposed and base revisions.
+- Keep `createApp` in `src/app.ts` usable without live infrastructure; the shared gate generates OpenAPI from its route schemas for both the proposed and base revisions. Add HTTP routes to `featureRoutes` in `src/adapters/inbound/http/routes.ts`, registered whether or not their use cases are wired.
 - The central quality/security policy is in [service-workflows](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md).
 
 ## Planning and design

@@ -114,6 +114,14 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it.
 - **Not caught:** a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
 
+### routes-only-in-feature-list
+- **Scope:** code
+- **Added:** #44, 2026-12-20
+- **Prevents:** registering an HTTP route on the app in the composition root (`src/startup.ts`, `src/main.ts`), as in `app.register(...)`, `app?.post(...)` or `app.post<…>(...)`. A comment naming such a call is refused too, since the match is lexical.
+- **Incident:** preventive. Review of #44 found that a route added to the app `startup.ts` builds is registered only when the service is wired, so it is missing from the OpenAPI description the quality gate generates from `createApp(readiness)`, and its breaking changes go unchecked (#42, ADR-013).
+- **Comply:** add the route's factory to `featureRoutes` in `src/adapters/inbound/http/routes.ts` and its use case to `UseCases` and `unwired` there; pass the wired use case to `createApp` from `startup.ts`.
+- **Not caught:** the app under another name (`const server = app`), bracket access (`app["get"]`), and routes added in another module that the composition root calls. `test/unit/routes-always-registered.test.mjs` catches routes that depend on wiring only inside `createApp`.
+
 ### fake-contracts-verified
 - **Scope:** tests
 - **Added:** local-fake-contract-parity, 2026-12-19

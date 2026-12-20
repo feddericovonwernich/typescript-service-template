@@ -1,8 +1,21 @@
 import swagger from "@fastify/swagger";
 import { metrics, trace, type Span } from "@opentelemetry/api";
 import Fastify from "fastify";
+import {
+  featureRoutes,
+  unwired,
+  type UseCases,
+} from "./adapters/inbound/http/routes.js";
 
-export function createApp(checkReadiness: () => Promise<void>) {
+/**
+ * The service's HTTP app. Every route is registered whatever is wired: the
+ * quality gate builds the OpenAPI description from `createApp(checkReadiness)`
+ * alone. Add feature routes in `src/adapters/inbound/http/routes.ts`.
+ */
+export function createApp(
+  checkReadiness: () => Promise<void>,
+  useCases: UseCases = unwired,
+) {
   const app = Fastify({ logger: true });
   const spans = new WeakMap<object, Span>();
   const tracer = trace.getTracer("service-http");
@@ -69,5 +82,6 @@ export function createApp(checkReadiness: () => Promise<void>) {
     );
     done();
   });
+  for (const routes of featureRoutes) void app.register(routes(useCases));
   return app;
 }
