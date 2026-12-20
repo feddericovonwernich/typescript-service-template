@@ -111,6 +111,13 @@
       "message": "pin Alpine packages with a security floor ('pkg>=1.2.3-r4'), not an exact revision: Alpine drops superseded revisions and the build breaks"
     },
     {
+      "id": "routes-only-in-feature-list",
+      "scope": "code",
+      "pattern": "\\b\\w*[Aa]pp\\.(register|route|get|post|put|patch|delete|head|options|all)\\s*\\(",
+      "files": ["src/startup.ts", "src/main.ts"],
+      "message": "add HTTP routes to featureRoutes in src/adapters/inbound/http/routes.ts, which createApp always registers: a route added in the composition root depends on wiring and is missing from the OpenAPI description the quality gate checks (ADR-013)"
+    },
+    {
       "id": "no-containers-in-unit-tests",
       "scope": "tests",
       "pattern": "testcontainers",

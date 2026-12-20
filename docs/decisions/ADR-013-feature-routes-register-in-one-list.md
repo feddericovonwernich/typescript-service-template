@@ -21,12 +21,27 @@ The edit has a trap. The central quality gate (service-workflows `scripts/typesc
 Option 1.
 
 - `createApp(checkReadiness, useCases = unwired)` registers the health routes, then every entry of `featureRoutes`, passing the use cases. It no longer changes when a feature is added.
-- A feature edits only `routes.ts`: it adds its use cases to `UseCases`, a rejecting default to `unwired` (so an unwired route answers 500), and its route factory to `featureRoutes`. `src/startup.ts` passes the wired use cases.
+- A feature registers its routes only in `routes.ts`: it adds its use cases to `UseCases`, a rejecting default to `unwired` (so an unwired route answers 500), and its route factory to `featureRoutes`. `src/startup.ts` passes the wired use cases.
 - `UseCases` ships as `object`, since the strict ESLint rules refuse an empty interface. The first feature replaces it with an interface.
-- `template/test/unit/routes-always-registered.test.mjs` builds the app twice: once unwired, and once with a Proxy that answers every use-case name (for both property reads and `in`) with a stub. It requires the same OpenAPI paths and the same Fastify route tree. It was checked against three conditional registrations: by a property being defined, by `in`, and by comparing with `unwired`. It failed on each.
+- `template/test/unit/routes-always-registered.test.mjs` builds the app twice and requires the same OpenAPI paths and the same Fastify route tree. One app is unwired. The other gets `wiredLike(unwired)` from `template/test/support/wiring.mjs`, which works like this:
+  - It mirrors `unwired`, with a distinct rejecting stub for each declared use case and plain objects for nested groups, so spreading, `Object.keys` and nested reads see wired use cases.
+  - Any property that nothing declares, at any depth, is also a callable stub, and `in` always answers yes.
+- `template/test/unit/wiring-fixture.test.mjs` checks that comparison against routes registered when:
+  - a use case is defined;
+  - a use case is `in` the use cases;
+  - the use cases are not the `unwired` object;
+  - a declared use case differs after spreading;
+  - a declared nested use case differs;
+  - an undeclared nested use case is a function.
+
+  Each case must make the two apps differ, and an unconditional route must not. Review of this change found the spread and nested cases; the first version, a top-level Proxy, missed them.
+- The `routes-only-in-feature-list` guard refuses route registration on an app in `src/startup.ts` and `src/main.ts` (a lexical match on a variable named `…app` or `…App`). Routes added there would depend on wiring by construction.
 
 ## Consequences
 
-- A route that depends on wiring fails a fast test in every generated service, before the gate's breaking-change check could miss it.
-- The test cannot see a route chosen by something other than the use cases, such as an environment variable. Routes must not depend on configuration either; the guide says to register them always.
+- In every generated service, a feature route inside `createApp` that depends on wiring in one of the ways above fails a fast test before the gate's breaking-change check could miss it.
+- What is still not caught, and is left to review:
+  - a route chosen by something other than the use cases, such as an environment variable (routes must not depend on configuration either);
+  - a condition the stubs cannot answer as wired code would, such as comparing a use case with one specific function;
+  - a route added outside `createApp` that the guard's lexical match misses, such as one added in another module the composition root calls.
 - `test/unit/http-app.test.mjs` still lists the exact OpenAPI paths, so a new route is added there too, as the guide says.

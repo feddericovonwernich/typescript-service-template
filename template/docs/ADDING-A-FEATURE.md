@@ -289,7 +289,7 @@ export function orderRoutes(
 }
 ```
 
-Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.mjs` fails if the routes differ between an unwired app and one with every use case wired.
+Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.mjs` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
 
 In `routes.ts`, list the use case, what it does before it is wired (it rejects, so the route answers 500), and the routes:
 
