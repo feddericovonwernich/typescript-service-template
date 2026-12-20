@@ -1,3 +1,4 @@
+import { UnroutableMessage } from "./adapters/outbound/rabbitmq/messaging.js";
 import { loadConfig } from "./config.js";
 import { redriveDeadLetters, runService } from "./startup.js";
 import { startTelemetry } from "./telemetry.js";
@@ -25,9 +26,15 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
+  // Error messages can carry connection details, so only errors whose
+  // message is known to be safe are printed in full.
   console.error(
     "Service failed:",
-    error instanceof Error ? error.name : "unknown error",
+    error instanceof UnroutableMessage
+      ? `${error.name}: ${error.message}`
+      : error instanceof Error
+        ? error.name
+        : "unknown error",
   );
   process.exitCode = 1;
 });

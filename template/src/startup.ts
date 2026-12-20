@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { connect, type ChannelModel, type ConfirmChannel } from "amqplib";
 import type { FastifyInstance } from "fastify";
@@ -15,7 +14,9 @@ import {
   declareTopology,
   publishConfirmed,
   publishEvent,
+  UnroutableMessage,
 } from "./adapters/outbound/rabbitmq/messaging.js";
+import { runOutboxWorker } from "./adapters/outbound/outbox-worker.js";
 import { consume, redriveOne } from "./adapters/inbound/messaging/consumer.js";
 import {
   verifyBindings,
@@ -130,6 +131,7 @@ export async function runService<UnitOfWork>(
   let app: FastifyInstance | undefined;
   const workerStop = new AbortController();
   const signal = AbortSignal.any([stop, workerStop.signal]);
+  let failed = false;
   try {
     await pool.query("SELECT 1");
     const broker = await prepareBroker(config);
@@ -174,27 +176,23 @@ export async function runService<UnitOfWork>(
           },
           publish: (...args) => publishConfirmed(activeChannel, ...args),
         },
-        onError: () => {
-          if (!closing) failure.reject(new Error("RabbitMQ consumer failed"));
+        onError: (error) => {
+          // An unroutable republish names its queue; other errors may carry
+          // connection details, so they are replaced.
+          if (!closing)
+            failure.reject(
+              error instanceof UnroutableMessage
+                ? error
+                : new Error("RabbitMQ consumer failed"),
+            );
         },
       });
     }
     await app.listen({ host: config.host, port: config.port });
-    const worker = (async () => {
-      while (!signal.aborted) {
-        const sent = await dispatchOne(pool, (event) =>
-          publishEvent(activeChannel, event),
-        );
-        if (!sent) {
-          try {
-            await delay(1000, undefined, { signal });
-          } catch (error) {
-            if (!(error instanceof Error) || error.name !== "AbortError")
-              throw error;
-          }
-        }
-      }
-    })();
+    const worker = runOutboxWorker(
+      () => dispatchOne(pool, (event) => publishEvent(activeChannel, event)),
+      signal,
+    );
     const stopped = Promise.withResolvers<undefined>();
     if (signal.aborted) stopped.resolve(undefined);
     else
@@ -212,6 +210,9 @@ export async function runService<UnitOfWork>(
       workerStop.abort();
       await Promise.allSettled([worker]);
     }
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     const tasks: (() => Promise<unknown>)[] = [];
     const openedApp = app;
@@ -221,6 +222,11 @@ export async function runService<UnitOfWork>(
     if (openedChannel) tasks.push(() => openedChannel.close());
     if (openedConnection) tasks.push(() => openedConnection.close());
     tasks.push(() => pool.end());
-    await closeResources(tasks);
+    // The failure that stopped the service stays the one reported: closing
+    // can fail after it, as when the consumer is already closing the channel.
+    await closeResources(tasks).catch((error: unknown) => {
+      if (!failed) throw error;
+      console.error("Resource shutdown also failed");
+    });
   }
 }

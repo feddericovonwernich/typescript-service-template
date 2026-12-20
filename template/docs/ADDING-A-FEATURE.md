@@ -355,7 +355,7 @@ await runService(config, stop.signal, {
 Then configure the messaging:
 
 - Subscribe to the consumed event with `SERVICE_EVENT_BINDINGS=billing.payment-confirmed`.
-- **Make sure something subscribes to `orders.order-placed` before this service publishes one.** Publishing is mandatory: with no queue bound to the type, the service stops with `Service failed: Error`, the event waits in the outbox, and it is sent when the service starts again after a queue is bound. See [Messaging](DESIGN.md#messaging) and [Try it locally](#try-it-locally) below.
+- **Make sure something subscribes to `orders.order-placed` before this service publishes one.** Publishing is mandatory: with no queue bound to the type, the event waits in the outbox, usually holding back the events after it, and the service logs `Outbox event <id> is waiting: … no queue is bound to routing key "orders.order-placed" …` while it retries. It is sent once a queue is bound. See [Messaging](DESIGN.md#messaging) and [Try it locally](#try-it-locally) below.
 
 ## 8. Test it
 
@@ -780,4 +780,4 @@ Then place an order:
 curl -s -H 'content-type: application/json' -d '{"item":"book","quantity":2}' http://127.0.0.1:8080/orders
 ```
 
-It answers `{"id":"…"}` with status 201, and the event appears in `local-orders-sink` (`docker exec local-rabbitmq rabbitmqctl list_queues name messages`). If you placed an order before binding the queue, the service stopped; start it again and it sends the waiting event.
+It answers `{"id":"…"}` with status 201, and the event appears in `local-orders-sink` (`docker exec local-rabbitmq rabbitmqctl list_queues name messages`). If you placed an order before binding the queue, the service logged that the event is waiting, and retries it at most 30 s apart, so it is sent soon after the binding.

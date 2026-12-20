@@ -7,7 +7,11 @@ import pg from "pg";
 import { test, expect, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { runService } from "../src/startup.ts";
-import { publishEvent } from "../src/adapters/outbound/rabbitmq/messaging.ts";
+import {
+  publishConfirmed,
+  publishEvent,
+  UnroutableMessage,
+} from "../src/adapters/outbound/rabbitmq/messaging.ts";
 
 test("a running service migrates, reports readiness, and delivers an outbox event", async () => {
   const stop = new AbortController();
@@ -94,11 +98,6 @@ test("a running service migrates, reports readiness, and delivers an outbox even
     }
     await channel.assertExchange("service.events", "topic", { durable: true });
     await channel.assertQueue("service.billing.messages", { durable: true });
-    await channel.bindQueue(
-      "service.billing.messages",
-      "service.events",
-      "order.created",
-    );
     const consumer = {
       bindUnitOfWork: (client) => ({
         record: (id) =>
@@ -106,10 +105,12 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       }),
       handler: {
         handle: async (event, unit) => {
+          if (event.id === "doomed") throw new Error("handler failed");
           await unit.record(event.id);
         },
       },
     };
+    const warnings = vi.spyOn(console, "error");
     running = runService(config, stop.signal, consumer).catch((error) => {
       failure = error;
     });
@@ -143,6 +144,29 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       "INSERT INTO message_outbox (id, event_type, payload) VALUES ($1, $2, $3)",
       ["journey-1", "order.created", Buffer.from([255, 0, 128])],
     );
+    // Nothing subscribes to order.created yet: the event waits in the outbox
+    // and the service keeps serving (ADR-012) until a queue is bound.
+    await vi.waitFor(
+      () => {
+        if (failure) throw failure;
+        expect(warnings.mock.calls.flat().join("\n")).toContain(
+          'Outbox event journey-1 is waiting: RabbitMQ returned an unroutable message: no queue is bound to routing key "order.created" on exchange "service.events"',
+        );
+      },
+      { timeout: 10_000, interval: 100 },
+    );
+    const ready = await fetch(`http://127.0.0.1:${port}/health/ready`);
+    expect(ready.status).toBe(200);
+    const waiting = await pool.query(
+      "SELECT sent_at FROM message_outbox WHERE id = $1",
+      ["journey-1"],
+    );
+    expect(waiting.rows).toEqual([{ sent_at: null }]);
+    await channel.bindQueue(
+      "service.billing.messages",
+      "service.events",
+      "order.created",
+    );
     let message;
     await vi.waitFor(
       async () => {
@@ -152,7 +176,7 @@ test("a running service migrates, reports readiness, and delivers an outbox even
         });
         expect(message).toBeTruthy();
       },
-      { timeout: 10_000, interval: 100 },
+      { timeout: 20_000, interval: 100 },
     );
     expect(message.properties.messageId).toBe("journey-1");
     expect(message.properties.type).toBe("order.created");
@@ -175,6 +199,26 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       const effects = await pool.query("SELECT id FROM journey_effects");
       expect(effects.rows).toEqual([{ id: "incoming-1" }]);
     });
+    // A handler failure whose dead-letter queue is gone stops the service with
+    // the unroutable queue named, not a cleanup error (ADR-012).
+    await channel.deleteQueue("service.inventory.messages.dead");
+    await publishConfirmed(
+      channel,
+      "service.events",
+      "billing.confirmed",
+      Buffer.from([1]),
+      {
+        messageId: "doomed",
+        type: "billing.confirmed",
+        headers: { "x-service-retry-count": 3 },
+      },
+    );
+    await running;
+    expect(failure).toBeInstanceOf(UnroutableMessage);
+    expect(failure.message).toBe(
+      'RabbitMQ returned an unroutable message: no queue is bound to routing key "service.inventory.messages.dead" on the default exchange',
+    );
+    failure = undefined;
   } finally {
     stop.abort();
     if (running) await running;

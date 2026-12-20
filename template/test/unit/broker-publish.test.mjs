@@ -4,6 +4,7 @@ import {
   declareTopology,
   publishConfirmed,
   publishEvent,
+  UnroutableMessage,
 } from "../../src/adapters/outbound/rabbitmq/messaging.ts";
 
 const content = Buffer.from("event bytes");
@@ -79,16 +80,35 @@ test("an unroutable publish is refused even when confirmed", async () => {
     broker.emit("return", returned());
     callback(null);
   });
-  await expect(
-    publishConfirmed(
-      channel,
-      "service.events",
-      "order.created",
-      content,
-      properties,
-    ),
-  ).rejects.toThrow("RabbitMQ returned an unroutable message");
+  const error = await publishConfirmed(
+    channel,
+    "service.events",
+    "order.created",
+    content,
+    properties,
+  ).catch((caught) => caught);
+  expect(error).toBeInstanceOf(UnroutableMessage);
+  expect(error).toMatchObject({
+    name: "UnroutableMessage",
+    exchange: "service.events",
+    routingKey: "order.created",
+    messageId: "m-1",
+    message:
+      'RabbitMQ returned an unroutable message: no queue is bound to routing key "order.created" on exchange "service.events"',
+  });
   expect(channel.listenerCount("return")).toBe(0);
+});
+
+test("an unroutable publish to the default exchange says so", async () => {
+  const channel = confirmChannel((broker, _published, callback) => {
+    broker.emit("return", returned({ fields: { exchange: "" } }));
+    callback(null);
+  });
+  await expect(
+    publishConfirmed(channel, "", "order.created", content, properties),
+  ).rejects.toThrow(
+    'no queue is bound to routing key "order.created" on the default exchange',
+  );
 });
 
 test("returns of other messages do not fail the publish", async () => {
