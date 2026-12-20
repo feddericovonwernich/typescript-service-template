@@ -131,6 +131,14 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Comply:** fix the type error the compiler names; `pnpm run typecheck` shows the same errors. Type fakes with the library's and the service's own types; a cast is for handing a partial fake to an API that takes the full type, written once where the fake is made.
 - **Not caught:** type errors in files outside `src/` and `test/`, such as the root `*.mjs` configuration files.
 
+### toolchain-config-not-loosened
+- **Scope:** repo
+- **Added:** #55, 2026-12-20
+- **Prevents:** making a lint or type error go away by loosening the configuration instead of fixing the code: a rule turned off, downgraded, dropped or given other options, a file ESLint no longer lints, weaker reporting of unused disable directives, a compiler strictness flag turned off, or a `tsconfig` that covers less.
+- **Incident:** preventive (#49): `guard-config` protected only `guards/config.json`, and an agent could silence ESLint or `tsc` with a one-line config change that nothing questioned.
+- **Comply:** fix the code the rule or flag reports. When loosening is right, add `- **Changed:** <change>, <date>, <what and why>` to this entry in the same change. A disable comment for one line is linted instead: it must name its rules, say why after `--`, and suppress something.
+- **Not caught:** loosening outside `eslint.config.mjs`, `tsconfig.json` and `tsconfig.test.json` (a script that skips ESLint, another config file), and a package update that changes a preset; review those.
+
 ### fake-contracts-verified
 - **Scope:** tests
 - **Added:** local-fake-contract-parity, 2026-12-19

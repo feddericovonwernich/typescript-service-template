@@ -1,3 +1,4 @@
+import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
 import js from "@eslint/js";
 import vitest from "@vitest/eslint-plugin";
 import tseslint from "typescript-eslint";
@@ -67,6 +68,18 @@ const sharedRules = {
 
 export default tseslint.config(
   { ignores: ["dist/**", "node_modules/**", "src/contracts/generated/**"] },
+  {
+    // An eslint-disable comment that suppresses nothing is an error, and every
+    // one must say why after `--`. Each also names the rules it disables and
+    // is closed again (eslint-comments recommended).
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+  },
+  comments.recommended,
+  {
+    rules: {
+      "@eslint-community/eslint-comments/require-description": "error",
+    },
+  },
   {
     files: ["src/**/*.ts"],
     extends: [
