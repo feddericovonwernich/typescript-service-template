@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { connect, type ChannelModel, type ConfirmChannel } from "amqplib";
 import type { FastifyInstance } from "fastify";
 import { runner } from "node-pg-migrate";
-import pg, { type PoolClient } from "pg";
+import pg from "pg";
+import type { PoolClient } from "pg";
 import { createApp } from "./app.js";
 import type { Config } from "./config.js";
 import {

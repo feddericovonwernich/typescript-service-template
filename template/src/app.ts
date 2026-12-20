@@ -1,6 +1,7 @@
 import swagger from "@fastify/swagger";
 import { metrics, trace, type Span } from "@opentelemetry/api";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
   featureRoutes,
   unwired,
