@@ -130,7 +130,7 @@ class ToolchainConfigTest(unittest.TestCase):
 
     def test_a_nested_eslint_config_in_an_empty_folder_is_refused(self):
         found = self.found({'src/empty/eslint.config.mjs': 'export default [];\n'})
-        self.assertIn(('src/empty/eslint.config.mjs', 'new ESLint configuration src/empty/eslint.config.mjs'), found)
+        self.assertIn(('eslint.config.mjs', 'new ESLint configuration src/empty/eslint.config.mjs'), found)
 
     def test_an_ignore_that_matches_no_file_yet_is_refused(self):
         found = self.found({'eslint.config.mjs': eslint(
@@ -146,10 +146,18 @@ class ToolchainConfigTest(unittest.TestCase):
                 ('import { globalIgnores } from "eslint/config";\nexport default [globalIgnores(["src/domain/**"]), ' + tail,
                  'src/domain/**'),
                 ('export default [{ name: "future", ignores: ["src/domain/**"] }, ' + tail, 'src/domain/**'),
-                ('export default [{ basePath: "src", ignores: ["domain/**"] }, ' + tail, 'src/domain/**')):
+                ('export default [{ basePath: "src", ignores: ["domain/**"] }, ' + tail, 'src/domain/**'),
+                ('import { globalIgnores } from "eslint/config";\n'
+                 'export default Promise.resolve([globalIgnores(["src/domain/**"]), ' + tail.replace('];', ']);'),
+                 'src/domain/**')):
             with self.subTest(pattern=config.split('[')[1][:30]):
                 self.assertIn(('eslint.config.mjs', f'new global ignore {pattern}'),
                               self.found({'eslint.config.mjs': config}))
+
+    def test_a_negated_global_ignore_only_widens(self):
+        config = ('export default [{ ignores: ["!src/keep.mjs"] }, { linterOptions: { reportUnusedDisableDirectives: "error" } }, '
+                  '{ files: ["src/**/*.mjs"], rules: { eqeqeq: "error", "no-console": ["error", { allow: ["warn"] }] } }];\n')
+        self.assertEqual(self.found({'eslint.config.mjs': config}), [])
 
     def test_an_implicit_include_that_becomes_explicit_is_refused(self):
         base = dict(BASE, **{'tsconfig.json': json.dumps({'compilerOptions': {'strict': True, 'allowJs': True}})})

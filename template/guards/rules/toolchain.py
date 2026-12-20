@@ -160,7 +160,10 @@ def extract_base(context, into):
     top = os.path.realpath(into)
     for mode, sha, rel in entries:
         header_end = stream.index(b'\n', offset)
-        size = int(stream[offset:header_end].split()[2])
+        header = stream[offset:header_end].split()
+        if len(header) != 3:
+            raise ValueError(f'{rel} cannot be read at the base: {b" ".join(header).decode(errors="replace")}')
+        size = int(header[2])
         body = stream[header_end + 1:header_end + 1 + size]
         offset = header_end + 1 + size + 1
         path = into / rel
@@ -200,7 +203,7 @@ def loosenings(context, rels):
         found += [(name, what) for what in tsconfig_loosened(name, was, now['tsconfig'].get(name))]
     # Another ESLint configuration overrides the root one for its folder, even before the folder
     # holds a file to compare. Listed first: the rules it drops follow.
-    nested = [(rel, f'new ESLint configuration {rel}') for rel in repository_paths(context, honor_exclude=False)
+    nested = [(WHERE, f'new ESLint configuration {rel}') for rel in repository_paths(context, honor_exclude=False)
               if NESTED.search(rel) and rel != WHERE and text_at_base(context, rel) is None]
     return nested + found
 
@@ -226,7 +229,9 @@ def checked(context):
     if recorded(changed_lines(base_text, RULE_ID), changed_lines(now_text, RULE_ID), context.config.change_ref):
         return
     for where, what in found:
-        yield root / where, 1, (f'{what}: loosening the lint or compiler configuration needs a new '
+        # A new ESLint configuration explains the losses after it, so it sorts first (line 0).
+        line = 0 if what.startswith('new ESLint configuration') else 1
+        yield root / where, line, (f'{what}: loosening the lint or compiler configuration needs a new '
                                 f'"- **Changed:** <change>, <date>, <why>" line in the {RULE_ID} history entry')
 
 

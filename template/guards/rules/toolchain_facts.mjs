@@ -59,15 +59,13 @@ if (configFile) {
   // Global ignores in the root configuration, as written, so an ignore that matches no file yet
   // still counts. ESLint treats a block as global ignores when it has ignores and nothing but a name
   // or a basePath (what globalIgnores() from eslint/config returns); a basePath prefixes them.
-  const loaded = (await import(pathToFileURL(configFile).href)).default;
+  const loaded = await (await import(pathToFileURL(configFile).href)).default; // may be a promise
   for (const block of [loaded].flat(Infinity)) {
     if (!block || typeof block !== "object" || !Array.isArray(block.ignores)) continue;
     if (!Object.keys(block).every((key) => ["ignores", "name", "basePath"].includes(key))) continue;
     const base = typeof block.basePath === "string" ? block.basePath.replace(/\/+$/, "") + "/" : "";
-    out.globalIgnores.push(...block.ignores.map((pattern) => {
-      const text = String(pattern);
-      return text.startsWith("!") ? `!${base}${text.slice(1)}` : base + text;
-    }));
+    // A negated pattern re-includes files, which only widens linting.
+    out.globalIgnores.push(...block.ignores.map(String).filter((text) => !text.startsWith("!")).map((text) => base + text));
   }
 }
 
