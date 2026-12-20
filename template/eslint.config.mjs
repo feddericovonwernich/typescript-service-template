@@ -33,7 +33,8 @@ const sharedRules = {
   ],
   // An inner name hiding an outer one, so code reads the wrong variable.
   "@typescript-eslint/no-shadow": "error",
-  // A default before a required parameter can never be used by position.
+  // A default before a required parameter is used only if callers pass an
+  // explicit `undefined` in its place.
   "@typescript-eslint/default-param-last": "error",
   // Rebinding a parameter hides the value the caller passed. (Changing its
   // properties is not caught here.)
