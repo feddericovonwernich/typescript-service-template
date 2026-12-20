@@ -42,7 +42,7 @@ How TypeScript and Rust services exchange events through RabbitMQ. Both template
 ## Operational constraints and tradeoffs
 
 - **The broker is not an event log.** A service that has not created and bound a durable queue does not receive earlier events. Mandatory publishing detects that _no_ queue matched, not that one expected subscriber is missing while another is bound. Deployments must create every required binding before producers emit; replay needs a separate mechanism.
-- **Queues are fixed once declared.** Declaring a queue again with incompatible arguments fails at the broker. Identities must be unique per bounded context and stable across replicas and restarts; renaming a service needs an explicit queue migration.
+- **Queue arguments are fixed once declared.** Declaring a queue again with incompatible arguments fails at the broker. Identities must be unique per bounded context and stable across replicas and restarts; renaming a service needs an explicit queue migration.
 - **The retry-queue policy is a deployment prerequisite.** Broker operations must configure and verify `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, a dead-letter exchange, and the `stream_queue` feature flag. RabbitMQ's default strategy is at-most-once. Publishing or consuming cannot set the policy up by themselves.
 - **Each runtime checks it is talking to the right broker.** It gives its AMQP connection a random name and verifies that connection and virtual host through the management API before trusting the policy or the bindings. Management credentials need monitoring access, and errors must not expose them. This catches a misconfigured endpoint, not a malicious broker.
 - **Legacy state is resolved explicitly.** Operators quiesce legacy producers and consumers and resolve the legacy primary, retry, dead-letter and pending-outbox state before retiring the old topology. Existing outbox topics can route to the new exchange only once their intended subscriber bindings are identified. Never silently discard or reinterpret messages. The procedure is in [Migrating a legacy Rust service](#migrating-a-legacy-rust-service).
@@ -52,7 +52,10 @@ How TypeScript and Rust services exchange events through RabbitMQ. Both template
 
 The steps are implemented and tested in `interop/legacy-migration/` ([ADR-008](decisions/ADR-008-migrate-legacy-rust-state-to-the-owning-service.md)). They apply when exactly one legacy service used the virtual host. The legacy queues record no owner, so shared queues need their ownership resolved by hand.
 
-1. **Stop the legacy service.** The migration refuses while a legacy queue has a consumer or unacknowledged deliveries. The legacy consumer used `basic.get`, which only management statistics show. So the migration first verifies that the management API serves the same broker and virtual host, and refuses when the statistics are missing. Even then, the check can lag by up to one statistics interval.
+1. **Stop the legacy service.** The migration refuses while a legacy queue has a consumer or unacknowledged deliveries.
+   - The legacy consumer used `basic.get`, which only management statistics show.
+   - So the migration first verifies that the management API serves the same broker and virtual host, and refuses when the statistics are missing.
+   - Even then, the check can lag by up to one statistics interval.
 2. **Declare the new topology.** Declare each subscriber's queue and bindings on `service.events`, and the migrating service's own topology. Do not start the current Rust release yet: it starts its outbox dispatcher as soon as it runs and has no declare-only mode. Call `RabbitMqPublisher::connect` once, as the harness does.
 3. **Check the pending outbox** with `checkLegacyOutbox`. It refuses rows that break the current envelope rules, and topics that match no binding. Pending rows, whose publication was never committed as sent, become new-topology events: they reach the services bound to their topic, not the legacy consumers.
 4. **Move the queues** with `migrateLegacyQueues` (`soleLegacyService: true`):
