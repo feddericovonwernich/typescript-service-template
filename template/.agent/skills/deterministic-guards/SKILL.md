@@ -37,7 +37,7 @@ Anything that needs judgment (whether a design is right, who may decide, whether
    - A rule about what tests do while they run (start processes, call the network, sleep) goes in the test framework's per-test hooks, with a counter that fails the test and an explicit way to declare a budget, named in `enforced_elsewhere` as `('test_command', <hook file>)`.
 2. **Prove it** through the path that enforces it: a check in `guards/checks/` for kit rules, or a fixture the linter or hook must refuse. Show one breach it catches and one near miss it accepts.
 3. **Run it on the repository.** Fix every existing breach in the same change, or declare each legitimate exception with its reason. If there are too many to fix now, use a ratchet: a committed baseline of today's breaches, keyed by what each one is (a path, an import pair), that only shrinks and that CI compares with the PR base. Never merge a rule the repository breaks.
-4. **Record it** in `guards/HISTORY.md` under Active: scope, the change and date (`#12, 2026-01-31`, or `local-<name>, 2026-01-31` before a PR exists), what it prevents, the incident that motivated it (or "preventive" and why), and how to comply.
+4. **Record it** in `guards/HISTORY.md` under Active: scope, the change and date (`#12, 2026-01-31`, or `local-<name>, 2026-01-31` before a PR exists), what it prevents, the incident that motivated it (or "preventive" and why), and how to comply, plus, when there are any, the related mistakes it does not catch (`Not caught:`).
 5. Run the full command.
 
 ## Never weaken a guard silently
