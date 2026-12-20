@@ -42,7 +42,7 @@ vi.mock("node-pg-migrate", () => ({
   }),
 }));
 vi.mock("pg", () => {
-  const Pool = vi.fn(function Pool(options: PoolConfig) {
+  const Pool = vi.fn(function FakePool(options: PoolConfig) {
     fakes.state.log.push(["pool", options]);
     return fakes.state.pool;
   });

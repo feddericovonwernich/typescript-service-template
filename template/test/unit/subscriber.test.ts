@@ -22,9 +22,16 @@ import {
 
 const content = Buffer.from("event bytes");
 type Delivery = ConsumeMessage & GetMessage;
-const message = (properties: Partial<MessageProperties> = {}) =>
+const message = (overrides: Partial<MessageProperties> = {}): Delivery => {
   // Only the properties the consumer reads; amqplib fills in the rest.
-  ({
+  const properties: Partial<MessageProperties> = {
+    messageId: "m-1",
+    type: "order.created",
+    headers: { trace: "t-1" },
+    expiration: "60000",
+    ...overrides,
+  };
+  return {
     content,
     fields: {
       deliveryTag: 1,
@@ -34,14 +41,9 @@ const message = (properties: Partial<MessageProperties> = {}) =>
       consumerTag: "ctag-1",
       messageCount: 0,
     },
-    properties: {
-      messageId: "m-1",
-      type: "order.created",
-      headers: { trace: "t-1" },
-      expiration: "60000",
-      ...properties,
-    },
-  }) as Delivery;
+    properties: properties as MessageProperties,
+  };
+};
 const queues = {
   primary: "service.orders-api.messages",
   retry: "service.orders-api.messages.retry",
