@@ -138,6 +138,37 @@ class ToolchainConfigTest(unittest.TestCase):
             linter={'reportUnusedDisableDirectives': 'error'})})
         self.assertEqual(found, [('eslint.config.mjs', 'new global ignore src/domain/**')])
 
+    def test_global_ignores_in_every_form_eslint_accepts_are_refused(self):
+        rules = '{ eqeqeq: "error", "no-console": ["error", { allow: ["warn"] }] }'
+        tail = (f'{{ linterOptions: {{ reportUnusedDisableDirectives: "error" }} }}, '
+                f'{{ files: ["src/**/*.mjs"], rules: {rules} }}];\n')
+        for config, pattern in (
+                ('import { globalIgnores } from "eslint/config";\nexport default [globalIgnores(["src/domain/**"]), ' + tail,
+                 'src/domain/**'),
+                ('export default [{ name: "future", ignores: ["src/domain/**"] }, ' + tail, 'src/domain/**'),
+                ('export default [{ basePath: "src", ignores: ["domain/**"] }, ' + tail, 'src/domain/**')):
+            with self.subTest(pattern=config.split('[')[1][:30]):
+                self.assertIn(('eslint.config.mjs', f'new global ignore {pattern}'),
+                              self.found({'eslint.config.mjs': config}))
+
+    def test_an_implicit_include_that_becomes_explicit_is_refused(self):
+        base = dict(BASE, **{'tsconfig.json': json.dumps({'compilerOptions': {'strict': True, 'allowJs': True}})})
+        self.assertEqual(self.found({'tsconfig.json': json.dumps({'compilerOptions': {'strict': True, 'allowJs': True},
+                                                                  'include': ['src/a.mjs']})}, base=base),
+                         [('tsconfig.json', 'tsconfig.json include dropped **/*')])
+
+    def test_a_base_config_behind_a_symlink_or_export_ignore_resolves(self):
+        base = dict(BASE, **{'guards/tsconfig.real.json': tsconfig(), '.gitattributes': 'guards/ export-ignore\n'})
+        del base['tsconfig.json']
+        files = dict({'.gitignore': 'node_modules\n', 'src/a.mjs': 'export const a = 1;\n',
+                      'guards/HISTORY.md': history([entry(RULE_ID, 'repo')])}, **base)
+        repository = Repository(files)
+        self.addCleanup(repository.close)
+        symlink(repository.root / 'tsconfig.json', 'guards/tsconfig.real.json', self)
+        symlink(repository.root / 'node_modules', SERVICE / 'node_modules', self)
+        revision = repository.commit()
+        self.assertEqual(breaches(RULE, repository.context(revision, change_ref=r'#\d+')), [])
+
     def test_changed_settings_are_refused(self):
         found = self.found({'eslint.config.mjs': eslint(
             {'eqeqeq': 'error', 'no-console': ['error', {'allow': ['warn']}]},

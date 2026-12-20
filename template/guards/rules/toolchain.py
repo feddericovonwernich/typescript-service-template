@@ -1,6 +1,6 @@
 """toolchain-config-not-loosened: with a base, the lint and compiler configuration only loosens on record.
 
-The base revision's tree (everything Git tracks under the root) is extracted to a temporary folder
+The base revision's tree (every file Git tracks under the root) is written to a temporary folder
 whose node_modules links to the installed packages, and both trees are resolved the same way by
 toolchain_facts.mjs: ESLint's own lookup (nested config files included) for every lintable file of
 the current tree, and TypeScript's own parser for tsconfig.json and tsconfig.test.json, extends
@@ -20,13 +20,11 @@ included. Loosening means:
 Each needs a new valid `- **Changed:** <change>, <date>, <what and why>` line in this rule's
 history entry. Without a base nothing is compared.
 """
-import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tarfile
 import tempfile
 
 from .kit import Rule, base_path, git, owned_files, read, repository_paths, text_at_base
@@ -38,7 +36,6 @@ WHERE = 'eslint.config.mjs'
 CONFIGS = (WHERE, 'tsconfig.json', 'tsconfig.test.json')
 NESTED = re.compile(r'(?:^|/)eslint\.config\.(?:js|mjs|cjs|ts|mts|cts)$')
 LINTED = {'.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'}
-SAFE = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}  # Python 3.12+ (and backports)
 STRICT_FAMILY = ('noImplicitAny', 'noImplicitThis', 'strictNullChecks', 'strictFunctionTypes',
                  'strictBindCallApply', 'strictPropertyInitialization', 'strictBuiltinIteratorReturn',
                  'useUnknownInCatchVariables', 'alwaysStrict')
@@ -145,16 +142,38 @@ def facts(tree, rels):
 def extract_base(context, into):
     """The base revision's tree under the root, written to `into` with paths relative to the root.
 
-    Run from the root, git archive with the pathspec . keeps only the root's subtree and names its
-    files relative to it, also when the root sits below the Git top level. Any configuration file the
-    base has must come out, or the comparison would silently see no configuration at all."""
-    archive = git(context.root, 'archive', '--format=tar', context.base, '--', '.').stdout
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        for member in tar.getmembers():
-            if member.isfile() or member.isdir():
-                tar.extract(member, into, set_attrs=False, **SAFE)
+    Read object by object (ls-tree, then cat-file), so .gitattributes export rules cannot drop or
+    rewrite a file the way git archive would. Symlinks are kept when they stay inside the tree. Any
+    configuration file the base has must come out, or the comparison would see no configuration."""
+    listed = git(context.root, 'ls-tree', '-r', '-z', context.base, '--', '.').stdout.decode('utf-8', errors='replace')
+    entries = []
+    for record in filter(None, listed.split('\0')):
+        meta, rel = record.split('\t', 1)
+        mode, kind, sha = meta.split()
+        if kind == 'blob':
+            entries.append((mode, sha, rel))
+    batch = subprocess.run(['git', 'cat-file', '--batch'], cwd=context.root, capture_output=True,
+                           input=''.join(f'{sha}\n' for _, sha, _ in entries).encode())
+    if batch.returncode:
+        raise ValueError(f'git cat-file failed: {batch.stderr.decode(errors="replace").strip()}')
+    stream, offset = batch.stdout, 0
+    top = os.path.realpath(into)
+    for mode, sha, rel in entries:
+        header_end = stream.index(b'\n', offset)
+        size = int(stream[offset:header_end].split()[2])
+        body = stream[header_end + 1:header_end + 1 + size]
+        offset = header_end + 1 + size + 1
+        path = into / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if mode == '120000':
+            target = body.decode('utf-8', errors='replace')
+            if not os.path.realpath(os.path.join(path.parent, target)).startswith(top + os.sep):
+                continue  # a link out of the tree is not followed
+            os.symlink(target, path)
+        else:
+            path.write_bytes(body)
     for name in CONFIGS:
-        if text_at_base(context, name) is not None and not (into / name).is_file():
+        if text_at_base(context, name) is not None and not (into / name).exists():
             raise ValueError(f'{name} is at the base but was not extracted')
 
 
@@ -163,11 +182,11 @@ def loosenings(context, rels):
     root = context.root
     with tempfile.TemporaryDirectory(prefix='guards-toolchain-base-') as tmp:
         base = Path(tmp)
-        extract_base(context, base)
-        os.symlink(root / 'node_modules', base / 'node_modules')
         try:
+            extract_base(context, base)
+            os.symlink(root / 'node_modules', base / 'node_modules')
             before = facts(base, rels)
-        except (ValueError, json.JSONDecodeError) as error:
+        except (ValueError, OSError, json.JSONDecodeError) as error:
             return [(WHERE, f'the base configuration cannot be resolved ({error})')]
     now = facts(root, rels)
     found = []
@@ -180,11 +199,10 @@ def loosenings(context, rels):
     for name, was in sorted(before['tsconfig'].items()):
         found += [(name, what) for what in tsconfig_loosened(name, was, now['tsconfig'].get(name))]
     # Another ESLint configuration overrides the root one for its folder, even before the folder
-    # holds a file to compare.
-    for rel in repository_paths(context, honor_exclude=False):
-        if NESTED.search(rel) and rel != WHERE and text_at_base(context, rel) is None:
-            found.append((rel, f'new ESLint configuration {rel}'))
-    return found
+    # holds a file to compare. Listed first: the rules it drops follow.
+    nested = [(rel, f'new ESLint configuration {rel}') for rel in repository_paths(context, honor_exclude=False)
+              if NESTED.search(rel) and rel != WHERE and text_at_base(context, rel) is None]
+    return nested + found
 
 
 def checked(context):

@@ -56,12 +56,18 @@ if (configFile) {
       }),
     };
   }
-  // Global ignores (objects with ignores and nothing else) in the root configuration, as written,
-  // so an ignore that matches no file yet still counts.
+  // Global ignores in the root configuration, as written, so an ignore that matches no file yet
+  // still counts. ESLint treats a block as global ignores when it has ignores and nothing but a name
+  // or a basePath (what globalIgnores() from eslint/config returns); a basePath prefixes them.
   const loaded = (await import(pathToFileURL(configFile).href)).default;
   for (const block of [loaded].flat(Infinity)) {
-    if (block && typeof block === "object" && Object.keys(block).length === 1 && Array.isArray(block.ignores))
-      out.globalIgnores.push(...block.ignores.map((pattern) => String(pattern)));
+    if (!block || typeof block !== "object" || !Array.isArray(block.ignores)) continue;
+    if (!Object.keys(block).every((key) => ["ignores", "name", "basePath"].includes(key))) continue;
+    const base = typeof block.basePath === "string" ? block.basePath.replace(/\/+$/, "") + "/" : "";
+    out.globalIgnores.push(...block.ignores.map((pattern) => {
+      const text = String(pattern);
+      return text.startsWith("!") ? `!${base}${text.slice(1)}` : base + text;
+    }));
   }
 }
 
@@ -76,11 +82,14 @@ for (const name of ["tsconfig.json", "tsconfig.test.json"]) {
   if (fatal.length) throw new Error(`${name}: ${fatal.map((e) => ts.flattenDiagnosticMessageText(e.messageText, " ")).join("; ")}`);
   const specs = parsed.configFileSpecs ?? parsed.raw ?? {};
   const { configFilePath: _path, ...options } = parsed.options;
+  let include = specs.validatedIncludeSpecs ?? specs.includeSpecs ?? parsed.raw?.include ?? null;
+  const files = specs.validatedFilesSpec ?? specs.filesSpecs ?? parsed.raw?.files ?? null;
+  if (include === null && files === null) include = ["**/*"]; // TypeScript's default
   out.tsconfig[name] = {
     options: data(options),
-    include: specs.validatedIncludeSpecs ?? specs.includeSpecs ?? parsed.raw?.include ?? null,
+    include,
     exclude: specs.validatedExcludeSpecs ?? specs.excludeSpecs ?? parsed.raw?.exclude ?? null,
-    files: specs.validatedFilesSpec ?? specs.filesSpecs ?? parsed.raw?.files ?? null,
+    files,
   };
 }
 process.stdout.write(JSON.stringify(out));
