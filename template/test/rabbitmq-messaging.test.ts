@@ -232,7 +232,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
     expect(retained.content).toEqual(event.payload);
     expect(retained.properties.messageId).toBe("expires-on-primary");
     expect(retained.properties.type).toBe(event.type);
-    expect(headersOf(retained).trace).toBe("retained");
+    expect(headersOf(retained)["trace"]).toBe("retained");
     expect(retained.properties.expiration).toBeUndefined();
     channel.ack(retained);
     await publishConfirmed(
@@ -274,7 +274,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
     );
     expect(await redriveOne(channel, "inventory", publish)).toBe(true);
     const quarantined = await take(channel, "service.inventory.messages");
-    expect(headersOf(quarantined).trace).toBe("kept");
+    expect(headersOf(quarantined)["trace"]).toBe("kept");
     expect(headersOf(quarantined)["x-service-retry-count"]).toBeUndefined();
     channel.ack(quarantined);
     const firstStarted = Promise.withResolvers<undefined>();
@@ -345,8 +345,8 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       const details: unknown = await response.json();
       observedDowngrade =
         isRecord(details) &&
-        isRecord(details.effective_policy_definition) &&
-        details.effective_policy_definition["dead-letter-strategy"] ===
+        isRecord(details["effective_policy_definition"]) &&
+        details["effective_policy_definition"]["dead-letter-strategy"] ===
           "at-most-once";
       if (!observedDowngrade)
         await new Promise((resolve) => setTimeout(resolve, 100));

@@ -87,12 +87,12 @@ test("stubs reject, and none looks like a promise", async () => {
   await expect(wired.orders.place()).rejects.toThrow(
     "useCases.orders.place is a stub",
   );
-  await expect(wired.other?.deep?.()).rejects.toThrow(
+  await expect(wired["other"]?.["deep"]?.()).rejects.toThrow(
     "useCases.other.deep is a stub",
   );
-  expect(wired.then).toBeUndefined();
-  assert(wired.other);
-  expect(wired.other.then).toBeUndefined();
+  expect(wired["then"]).toBeUndefined();
+  assert(wired["other"]);
+  expect(wired["other"]["then"]).toBeUndefined();
   expect(Object.keys(wired)).toEqual(["orders"]);
   for (const leaf of [null, undefined, false, 3]) {
     expect(() => wiredLike({ orders: { place: leaf } })).toThrow(
