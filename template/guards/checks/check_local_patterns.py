@@ -39,5 +39,32 @@ class ApkRevisionPinsTest(unittest.TestCase):
                 self.assertIsNone(self.rule.search(line))
 
 
+class RoutesOnlyInFeatureListTest(unittest.TestCase):
+    """The configured routes-only-in-feature-list pattern, tested as declared."""
+
+    def setUp(self):
+        self.rule = pattern('routes-only-in-feature-list')
+
+    def test_routes_added_to_the_app_are_refused(self):
+        for line in ('    void app.register(adminRoutes);',
+                     '    app.post<{ Body: { item: string } }>("/extra", handler);',
+                     '    app?.register(adminRoutes);',
+                     '    app!.get("/admin", handler);',
+                     '    app.route({ method: "GET", url: "/admin", handler });',
+                     '    this.app.delete("/orders/:id", handler);'):
+            with self.subTest(line=line):
+                self.assertIsNotNone(self.rule.search(line))
+
+    def test_other_calls_are_accepted(self):
+        for line in ('    app = createApp(readiness, useCases);',
+                     '    await app.listen({ host: config.host, port: config.port });',
+                     '    if (openedApp) tasks.push(() => openedApp.close());',
+                     '    const token = tokensByApp.get(id);',
+                     '    const value = webapp.get("key");',
+                     '    const registered = app.registered;'):
+            with self.subTest(line=line):
+                self.assertIsNone(self.rule.search(line))
+
+
 if __name__ == '__main__':
     unittest.main()

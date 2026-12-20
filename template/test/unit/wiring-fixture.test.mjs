@@ -68,5 +68,9 @@ test("stubs reject, and none looks like a promise", async () => {
   expect(wired.then).toBeUndefined();
   expect(wired.other.then).toBeUndefined();
   expect(Object.keys(wired)).toEqual(["orders"]);
-  expect(wiredLike({ limit: 3 }).limit).toBe(3);
+  for (const leaf of [null, undefined, false, 3]) {
+    expect(() => wiredLike({ orders: { place: leaf } })).toThrow(
+      "useCases.orders.place must be a rejecting function or a group of them",
+    );
+  }
 });

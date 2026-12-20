@@ -113,9 +113,9 @@
     {
       "id": "routes-only-in-feature-list",
       "scope": "code",
-      "pattern": "\\b\\w*[Aa]pp\\.(register|route|get|post|put|patch|delete|head|options|all)\\s*\\(",
+      "pattern": "\\bapp[?!]?\\.(register|route|get|post|put|patch|delete|head|options|all)\\b",
       "files": ["src/startup.ts", "src/main.ts"],
-      "message": "add HTTP routes to featureRoutes in src/adapters/inbound/http/routes.ts, which createApp always registers: a route added in the composition root depends on wiring and is missing from the OpenAPI description the quality gate checks (ADR-013)"
+      "message": "add HTTP routes to featureRoutes in src/adapters/inbound/http/routes.ts, which createApp always registers: a route added to the app in the composition root depends on wiring and is missing from the OpenAPI description the quality gate checks (ADR-013)"
     },
     {
       "id": "no-containers-in-unit-tests",

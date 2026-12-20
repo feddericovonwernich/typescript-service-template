@@ -291,7 +291,7 @@ export function orderRoutes(
 
 Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.mjs` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
 
-In `routes.ts`, list the use case, what it does before it is wired (it rejects, so the route answers 500), and the routes:
+In `routes.ts`, list the use case, what it does before it is wired, and the routes. Before it is wired a use case must be a function that rejects, so the route answers 500. It must not be `null`, `undefined` or a flag, which the invariance test refuses. Both lists are frozen, so nothing can add a route to them at startup.
 
 ```ts
 import type { FastifyPluginCallback } from "fastify";
@@ -302,12 +302,15 @@ export interface UseCases {
   placeOrder: (input: { item: string; quantity: number }) => Promise<Order>;
 }
 
-export const unwired: UseCases = {
+export const unwired: Readonly<UseCases> = Object.freeze({
   placeOrder: () => Promise.reject(new Error("placeOrder is not wired")),
-};
+});
 
-export const featureRoutes: ((useCases: UseCases) => FastifyPluginCallback)[] =
-  [(useCases) => orderRoutes(useCases.placeOrder)];
+export const featureRoutes: readonly ((
+  useCases: UseCases,
+) => FastifyPluginCallback)[] = Object.freeze([
+  (useCases) => orderRoutes(useCases.placeOrder),
+]);
 ```
 
 `test/unit/http-app.test.mjs` checks the exact list of paths in the OpenAPI description. Add `"/orders"` to it.

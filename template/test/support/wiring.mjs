@@ -24,7 +24,12 @@ function undeclared(path) {
 
 export function wiredLike(unwired, path = "useCases") {
   if (typeof unwired === "function") return rejecting(path);
-  if (typeof unwired !== "object" || unwired === null) return unwired;
+  // null, undefined or a flag would read the same in both apps, so a route
+  // that checks it would escape the comparison.
+  if (typeof unwired !== "object" || unwired === null)
+    throw new Error(
+      `${path} must be a rejecting function or a group of them, not ${String(unwired)}`,
+    );
   const wired = Object.fromEntries(
     Object.entries(unwired).map(([key, value]) => [
       key,
