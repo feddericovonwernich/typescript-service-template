@@ -111,7 +111,7 @@ In another terminal, `curl http://127.0.0.1:8080/health/ready` answers `{"status
 
 ## Contracts
 
-The Protobuf events live in `proto/`; `pnpm run proto:generate` turns them into TypeScript in `src/contracts/generated/`. The OpenAPI description is generated from the HTTP routes' schemas. On every pull request the quality gate compares both with the base branch and fails on a breaking change. To make a breaking change, add a new version (`proto/<area>/v2/`) instead.
+The Protobuf events live in `proto/`; `pnpm run proto:generate` turns them into TypeScript in `src/contracts/generated/`. The OpenAPI description is generated from the HTTP routes' schemas. The gate builds it by calling `createApp` with only a readiness check, so register every route in `createApp` whether or not its use case is wired ([Adding a feature](ADDING-A-FEATURE.md#6-add-the-http-route-inbound-adapter) shows how); a route added only when wired is missing from the breaking-change check. On every pull request the quality gate compares both with the base branch and fails on a breaking change. To make a breaking change, add a new version (`proto/<area>/v2/`) instead.
 
 ## Tests and checks
 
