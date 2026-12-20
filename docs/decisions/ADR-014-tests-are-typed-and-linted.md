@@ -26,7 +26,7 @@ Option 1.
 - `eslint.config.mjs` lints `test/**/*.ts` and `vitest.config.ts` with `strictTypeChecked` through `tsconfig.test.json`, plus `@vitest/eslint-plugin`'s recommended rules. `no-focused-tests`, `no-disabled-tests`, `expect-expect` and `valid-expect` (always awaited) are errors.
   - `@vitest/eslint-plugin` is pinned at 1.6.27, the last version that supports TypeScript 5.9.3, which the central gate pins.
 - One rule is off for tests: `@typescript-eslint/require-await`, because fakes implement async interfaces without awaiting anything.
-- Casts are allowed in tests only to hand a partial fake to an API typed with the full library type, written once where the fake is created, with a comment. Two helpers in `test/support/wiring.ts` are the only other exceptions:
+- Casts are allowed in tests only to hand a partial fake to an API typed with the full library type, written once where the fake is created, with a comment. The only other exceptions are a Vitest matcher read through the one method a test calls (`asymmetricMatch` in `test/rabbitmq-management.test.ts`, since Vitest types matchers as `any`), and two helpers in `test/support/wiring.ts`:
   - `wiredLike` (ADR-013) casts its Proxy, since TypeScript cannot describe an object that answers every property name.
   - `mockedUseCases` passes the use cases of a test that mocks `routes.ts` with its own feature as the service's `UseCases`, which the mocked routes never read. The test types them as its own feature's shape first.
 
