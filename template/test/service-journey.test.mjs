@@ -7,7 +7,11 @@ import pg from "pg";
 import { test, expect, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { runService } from "../src/startup.ts";
-import { publishEvent } from "../src/adapters/outbound/rabbitmq/messaging.ts";
+import {
+  publishConfirmed,
+  publishEvent,
+  UnroutableMessage,
+} from "../src/adapters/outbound/rabbitmq/messaging.ts";
 
 test("a running service migrates, reports readiness, and delivers an outbox event", async () => {
   const stop = new AbortController();
@@ -101,6 +105,7 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       }),
       handler: {
         handle: async (event, unit) => {
+          if (event.id === "doomed") throw new Error("handler failed");
           await unit.record(event.id);
         },
       },
@@ -194,6 +199,26 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       const effects = await pool.query("SELECT id FROM journey_effects");
       expect(effects.rows).toEqual([{ id: "incoming-1" }]);
     });
+    // A handler failure whose dead-letter queue is gone stops the service with
+    // the unroutable queue named, not a cleanup error (ADR-012).
+    await channel.deleteQueue("service.inventory.messages.dead");
+    await publishConfirmed(
+      channel,
+      "service.events",
+      "billing.confirmed",
+      Buffer.from([1]),
+      {
+        messageId: "doomed",
+        type: "billing.confirmed",
+        headers: { "x-service-retry-count": 3 },
+      },
+    );
+    await running;
+    expect(failure).toBeInstanceOf(UnroutableMessage);
+    expect(failure.message).toBe(
+      'RabbitMQ returned an unroutable message: no queue is bound to routing key "service.inventory.messages.dead" on the default exchange',
+    );
+    failure = undefined;
   } finally {
     stop.abort();
     if (running) await running;

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sql } from "../contracts/postgres.mjs";
+import { FakeChannel } from "../support/fake-channel.mjs";
 import {
   binding,
   connection as visibleConnection,
@@ -48,45 +49,6 @@ const config = {
   otlpEndpoint: "http://otel.test:4318",
 };
 const primary = "service.orders-api.messages";
-
-class FakeChannel extends EventEmitter {
-  constructor(log) {
-    super();
-    this.log = log;
-    this.dead = [];
-    for (const name of [
-      "assertExchange",
-      "assertQueue",
-      "bindQueue",
-      "prefetch",
-      "checkQueue",
-      "ack",
-      "nack",
-    ]) {
-      this[name] = vi.fn(async (...args) => log.push([name, ...args]));
-    }
-    this.consume = vi.fn(async (queue, onMessage) => {
-      this.deliver = onMessage;
-      return { consumerTag: "ctag" };
-    });
-    this.get = vi.fn(async () => this.dead.shift() ?? false);
-    this.publish = vi.fn((exchange, routingKey, content, options, callback) => {
-      log.push(["publish", exchange, routingKey, content.toString()]);
-      // returnNext: the broker returns this publish, as with no bound queue.
-      if (this.returnNext) {
-        this.returnNext = false;
-        const fields = { exchange, routingKey };
-        this.emit("return", { fields, content, properties: options });
-      }
-      queueMicrotask(() => callback(null));
-      return true;
-    });
-    this.close = vi.fn(async () => {
-      log.push(["channel.close"]);
-      this.emit("close");
-    });
-  }
-}
 
 let channel;
 let connection;
@@ -310,6 +272,14 @@ test("broker failures stop the service", async () => {
   }
 });
 
+test("a close that fails after a clean stop is reported", async () => {
+  const { stop, running } = await started();
+  channel.close.mockRejectedValue(new Error("close failed"));
+  stop.abort();
+  await expect(within(running)).rejects.toThrow("Resource shutdown failed");
+  expect(console.error).not.toHaveBeenCalled();
+});
+
 test("a failing outbox worker stops the service", async () => {
   const error = new Error("database down");
   state.pool.connect.mockRejectedValue(error);
@@ -392,8 +362,11 @@ test("an unroutable dead-letter publish stops the service and names the queue", 
   const consumer = { bindUnitOfWork: () => ({}), handler: { handle: fail } };
   const { running } = await started(consumer);
   channel.returnNext = true;
+  // The consumer closes the channel too, so closing it again fails.
+  channel.close.mockRejectedValue(new Error("Channel closing"));
   channel.deliver(deadLetter("m-1")); // its last retry: to the dead letters
   await expect(within(running)).rejects.toThrow(
     `routing key "${primary}.dead" on the default exchange`,
   );
+  expect(console.error).toHaveBeenCalledWith("Resource shutdown also failed");
 });

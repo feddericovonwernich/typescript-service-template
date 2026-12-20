@@ -131,6 +131,7 @@ export async function runService<UnitOfWork>(
   let app: FastifyInstance | undefined;
   const workerStop = new AbortController();
   const signal = AbortSignal.any([stop, workerStop.signal]);
+  let failed = false;
   try {
     await pool.query("SELECT 1");
     const broker = await prepareBroker(config);
@@ -209,6 +210,9 @@ export async function runService<UnitOfWork>(
       workerStop.abort();
       await Promise.allSettled([worker]);
     }
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     const tasks: (() => Promise<unknown>)[] = [];
     const openedApp = app;
@@ -218,6 +222,11 @@ export async function runService<UnitOfWork>(
     if (openedChannel) tasks.push(() => openedChannel.close());
     if (openedConnection) tasks.push(() => openedConnection.close());
     tasks.push(() => pool.end());
-    await closeResources(tasks);
+    // The failure that stopped the service stays the one reported: closing
+    // can fail after it, as when the consumer is already closing the channel.
+    await closeResources(tasks).catch((error: unknown) => {
+      if (!failed) throw error;
+      console.error("Resource shutdown also failed");
+    });
   }
 }
