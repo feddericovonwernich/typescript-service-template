@@ -1,14 +1,18 @@
 # Guard history
 
-Every deterministic guard rule, why it exists, and how to comply. `guards/run.py` enforces the registered rules; CI runs it on every pull request with `--base` set to the PR's base. Rules run by another tool (a test-runner hook, a separate CI job) are recorded here too, and named in `enforced_elsewhere` in `guards/config.json`.
+Every guard rule in this repository: what it prevents, why it exists, and how to comply. When a guard refuses your change, read its entry here. `python3 guards/run.py` runs the rules (`--guards` runs only them); CI runs them on every pull request, compared with the PR's base. Rules run by another tool (a test-runner hook, a separate CI job) are recorded here too, and named in `enforced_elsewhere` in `guards/config.json`.
 
-The `guard-history` rule refuses a rule without a complete entry, an entry without a rule, a scope that differs from the registered one, and, against the base, a deleted entry. Entries and their `Changed:` lines are never edited away or deleted: a retired rule moves to **Retired** with a `Retired:` field giving the change, the date and the reason. Loosening a rule's configuration (a higher limit, a new exclusion, a moved file, a changed `test_command`) adds a new `- **Changed:** <change>, <date>, <why>` line to the affected entry, or retires the rule in the same change; the `guard-config` rule refuses the loosening otherwise. A moved baseline or history is still compared with its old path, so a move never resets a ratchet.
+Each entry has these fields:
 
-A change is named by its PR (`#12`), merge request (`!12`), commit, tracker id (`OPS-12`), or `local-<name>` where there is no hosting or the PR does not exist yet.
+- **Scope:** what the rule reads: `code`, `docs`, `tests` or `repo` (layout and history).
+- **Added:** the change that introduced the rule, and the date. A change is named by its PR (`#12`), merge request (`!12`), commit, or tracker id (`OPS-12`). `local-<name>` names a change made before it had a PR, or without hosting: `local-repo-hardening` is the change that adopted the guards.
+- **Prevents:** the mistake the rule refuses.
+- **Incident:** what happened that made the rule worth having, or "preventive" and why.
+- **Comply:** what to do when it refuses your change.
+- **Not caught:** related mistakes the rule cannot see. Review for those.
+- **Changed:** each time the rule's configuration was loosened or changed, with the change, the date and why.
 
-Each pattern in `patterns` in `guards/config.json` is a rule of its own and needs its own entry here, with the scope the pattern declares; removing a pattern moves its entry to Retired with a `Retired:` record in the same change. A kit rule you do not configure is retired the same way, not given an invented incident; to configure it later, restore its module, check and registration and move its entry back to Active.
-
-The kit's own entries below ship with placeholders, and the runner refuses them until you fill them in: the change that adopts the kit, the date, and what made each rule worth having in this repository. To leave out a rule, remove it from `guards/rules/__init__.py`, delete its module and its check in `guards/checks/`, and record it under Retired, in the same change. `guard-history` is always kept.
+[Changing this history](#changing-this-history) explains how entries may change.
 
 ## Active
 
@@ -84,20 +88,34 @@ The kit's own entries below ship with placeholders, and the runner refuses them 
 - **Added:** local-alpine-floor-pins, 2026-12-18
 - **Prevents:** exact Alpine package revision pins (`busybox=1.37.0-r31`) in the Dockerfile.
 - **Incident:** the runtime stage pinned `busybox=1.37.0-r31` and related packages. When Alpine 3.23 shipped `-r34` and dropped `-r31`, `apk` failed with "unable to select packages", and every image build and publication from `main` failed (typescript-service-template#12).
-- **Comply:** state a security floor (`'busybox>=1.37.0-r31'`, quoted for the shell) so newer patch revisions are accepted; the image's base digest and the HIGH/CRITICAL Trivy gate keep it reproducible enough and safe. Raise the floor when a fix matters. Not caught: a pin without a revision (`busybox=1.37.0`), a ceiling (`busybox<=1.37.0-r31`) and a pin through a variable; avoid them too.
+- **Comply:** state a security floor (`'busybox>=1.37.0-r31'`, quoted for the shell) so newer patch revisions are accepted; the image's base digest and the HIGH/CRITICAL Trivy gate keep it reproducible enough and safe. Raise the floor when a fix matters.
+- **Not caught:** a pin without a revision (`busybox=1.37.0`), a ceiling (`busybox<=1.37.0-r31`) and a pin through a variable; avoid them too.
 
 ### no-containers-in-unit-tests
 - **Scope:** tests
 - **Added:** local-mutation-unit-tests, 2026-12-19
 - **Prevents:** a test in `test/unit/` that starts PostgreSQL or RabbitMQ through Testcontainers.
 - **Incident:** the first full mutation run on this template ran every mutant against the container tests: 36 minutes on 23 parallel test runners, and the CI run was cancelled after nearly three hours (#14). Mutation now runs only `test/unit/`, so one container test there would bring that cost back for every mutant. That first run also left 116 Testcontainers brokers running after Stryker killed its timed-out runners.
-- **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it. Not caught: a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
+- **Comply:** use fakes in `test/unit/`, as its existing tests do; put a test that needs a real database or broker directly in `test/`, where the quality gate runs it.
+- **Not caught:** a container started without the `testcontainers` package, such as through `docker` directly; don't do that either.
 
 ### fake-contracts-verified
 - **Scope:** tests
 - **Added:** local-fake-contract-parity, 2026-12-19
 - **Prevents:** a fake (a test in `test/unit/` or a helper elsewhere in `test/`) that assumes SQL or a RabbitMQ management API path or response that no container test checks against the real service.
 - **Incident:** the fast tests behind mutation testing (ADR-009) replace PostgreSQL and the RabbitMQ management API with fakes that wrote the exact SQL, the management paths and the response shapes inline. Nothing compared those with the real services, so a wrong assumption would pass every fast test, and the central gate's coverage threshold no longer needed the container tests at all (service-workflows#31).
-- **Comply:** take SQL and management API paths and healthy responses in fakes from a module in `test/contracts/`. Import every name a fake takes from that module in a container test directly in `test/`, and check it against the real service (`postgres-messaging` prepares each statement; `rabbitmq-management` asks a real broker). Build negative cases by overriding a contract's healthy answer; a deliberately malformed answer without SQL or a path may stay inline. The rule reads tests with the service's own TypeScript parser (`guards/rules/js_facts.mjs`; install dependencies first, or it refuses): only runtime imports count (declarations, `import()`, `require()` and re-exports, not comments, strings or type-only imports), with paths resolved, and every string, template and regular-expression literal in a fake, except test titles, is searched for SQL (any case) and `api/` paths, as are the strings of JSON files in `test/`. A regular expression is read as roughly the text it matches, and a `require`, `test` or `it` the file declares itself is not taken for the real one. Whether the container tests assert each contract value is not this rule's job: the `contract-mutation` CI job mutates the values in `test/contracts/` and needs a container test to fail for every mutant (ADR-011). Not caught: a home-made `createRequire`, a string passed first to a call chained off `test`, `it` or `describe` (read as a title), a healthy answer built inline without a path or SQL, SQL assembled from pieces, and other assumptions a fake makes, such as amqplib channel behaviour. Review those.
+- **Comply:** take SQL and management API paths and healthy responses in fakes from a module in `test/contracts/`. Import every name a fake takes from that module in a container test directly in `test/`, and check it against the real service (`postgres-messaging` prepares each statement; `rabbitmq-management` asks a real broker). Build negative cases by overriding a contract's healthy answer; a deliberately malformed answer without SQL or a path may stay inline. Install dependencies first, or the rule refuses.
+- **How it reads tests:** with the service's own TypeScript parser (`guards/rules/js_facts.mjs`). Only runtime imports count: declarations, `import()`, `require()` and re-exports, not comments, strings or type-only imports; paths are resolved. Every string, template and regular-expression literal in a fake, except test titles, is searched for SQL (any case) and `api/` paths, as are the strings of JSON files in `test/`. A regular expression is read as roughly the text it matches, and a `require`, `test` or `it` the file declares itself is not taken for the real one.
+- **Not caught:** whether a container test asserts each contract value; the `contract-mutation` CI job checks that instead, by changing each value in `test/contracts/` and requiring a container test to fail (ADR-011). Also not caught: a home-made `createRequire`, a string passed first to a call chained off `test`, `it` or `describe` (read as a title), a healthy answer built inline without a path or SQL, SQL assembled from pieces, and other assumptions a fake makes, such as amqplib channel behaviour. Review those.
 
 ## Retired
+
+## Changing this history
+
+These rules are enforced by the `guard-history` and `guard-config` rules.
+
+- **Entries are never deleted.** To drop a rule, move its entry to Retired with a `Retired:` field giving the change, the date and the reason, in its own reviewed change. To leave out a kit rule, also remove it from `guards/rules/__init__.py` and delete its module and its check in `guards/checks/`, in the same change. To use it later, restore those and move the entry back to Active.
+- **`Changed:` lines are never edited or deleted;** add a new one.
+- **Loosening a rule's configuration** (a higher limit, a new exclusion, a moved file, a changed `test_command`) needs a new `- **Changed:** <change>, <date>, <why>` line on the affected entry in the same change, or retiring the rule. `guard-config` refuses the loosening otherwise. A moved baseline or history is still compared with its old path, so a move never resets a ratchet.
+- **Each pattern** in `patterns` in `guards/config.json` is a rule of its own, with its own entry and the scope the pattern declares. Removing a pattern moves its entry to Retired in the same change.
+- **`guard-history`** refuses a rule without a complete entry, an entry without a rule, and a scope that differs from the registered one.
