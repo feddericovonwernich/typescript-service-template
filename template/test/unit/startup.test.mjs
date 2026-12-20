@@ -72,6 +72,12 @@ class FakeChannel extends EventEmitter {
     this.get = vi.fn(async () => this.dead.shift() ?? false);
     this.publish = vi.fn((exchange, routingKey, content, options, callback) => {
       log.push(["publish", exchange, routingKey, content.toString()]);
+      // returnNext: the broker returns this publish, as with no bound queue.
+      if (this.returnNext) {
+        this.returnNext = false;
+        const fields = { exchange, routingKey };
+        this.emit("return", { fields, content, properties: options });
+      }
       queueMicrotask(() => callback(null));
       return true;
     });
@@ -313,18 +319,8 @@ test("a failing outbox worker stops the service", async () => {
 
 test("an unroutable event waits in the outbox while the service keeps running", async () => {
   const row = { id: "m-1", event_type: "new.type", payload: Buffer.from("x") };
-  state.outbox.push(row);
-  const publish = channel.publish.getMockImplementation();
-  channel.publish.mockImplementationOnce((...args) => {
-    const [exchange, routingKey, content, options] = args;
-    channel.emit("return", {
-      fields: { exchange, routingKey },
-      content,
-      properties: options,
-    });
-    state.outbox.unshift(row); // the transaction rolled back
-    return publish(...args);
-  });
+  state.outbox.push(row, row); // the first attempt rolls back
+  channel.returnNext = true;
   const { stop, running } = await started();
   await vi.waitFor(() => expect(channel.publish).toHaveBeenCalledTimes(2), {
     timeout: 3000,
@@ -389,4 +385,15 @@ test("a cancelled consumer stops the service", async () => {
   expect(channel.consume).toHaveBeenCalledOnce();
   channel.deliver(null);
   await expect(within(running)).rejects.toThrow("RabbitMQ consumer failed");
+});
+
+test("an unroutable dead-letter publish stops the service and names the queue", async () => {
+  const fail = async () => Promise.reject(new Error("domain"));
+  const consumer = { bindUnitOfWork: () => ({}), handler: { handle: fail } };
+  const { running } = await started(consumer);
+  channel.returnNext = true;
+  channel.deliver(deadLetter("m-1")); // its last retry: to the dead letters
+  await expect(within(running)).rejects.toThrow(
+    `routing key "${primary}.dead" on the default exchange`,
+  );
 });

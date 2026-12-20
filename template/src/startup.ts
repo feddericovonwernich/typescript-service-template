@@ -14,6 +14,7 @@ import {
   declareTopology,
   publishConfirmed,
   publishEvent,
+  UnroutableMessage,
 } from "./adapters/outbound/rabbitmq/messaging.js";
 import { runOutboxWorker } from "./adapters/outbound/outbox-worker.js";
 import { consume, redriveOne } from "./adapters/inbound/messaging/consumer.js";
@@ -174,8 +175,15 @@ export async function runService<UnitOfWork>(
           },
           publish: (...args) => publishConfirmed(activeChannel, ...args),
         },
-        onError: () => {
-          if (!closing) failure.reject(new Error("RabbitMQ consumer failed"));
+        onError: (error) => {
+          // An unroutable republish names its queue; other errors may carry
+          // connection details, so they are replaced.
+          if (!closing)
+            failure.reject(
+              error instanceof UnroutableMessage
+                ? error
+                : new Error("RabbitMQ consumer failed"),
+            );
         },
       });
     }

@@ -13,7 +13,7 @@ Found while verifying the first-feature guide (#39): a new event type published 
 ## Options
 
 1. **Keep stopping, with a clear message.** An orchestrator restarts the service in a loop until a queue is bound. HTTP and consuming stop meanwhile, for a problem in another service's deployment.
-2. **Keep running and retry the event with a growing delay.** HTTP and consuming go on; the event is sent as soon as a queue is bound, without a restart. The outbox is read oldest first, so the waiting event holds back the events after it, as it does under option 1.
+2. **Keep running and retry the event with a growing delay.** HTTP and consuming go on; the event is sent soon after a queue is bound, without a restart. Each worker reads the outbox oldest first, so a waiting event usually holds back the events after it, as under option 1. That is not an ordering guarantee: with several replicas, another worker can skip the row while it is locked and send a later one, as `SKIP LOCKED` already allowed.
 3. **Skip the unroutable event and send the later ones.** Needs a retry schedule per row (a migration) and gives up per-producer order for a deployment mistake.
 
 ## Decision
@@ -21,12 +21,13 @@ Found while verifying the first-feature guide (#39): a new event type published 
 Option 2.
 
 - `publishConfirmed` throws `UnroutableMessage`, which records the exchange, routing key and message ID and says in its message that no queue is bound to that routing key on that exchange.
-- The outbox worker (`src/adapters/outbound/outbox-worker.ts`) leaves the row unsent, logs the event ID and that message, adds 1 to the `outbox.publish.unroutable` counter (attribute `messaging.rabbitmq.routing_key`), and retries after 1 s, doubling up to 30 s. A sent event, or an empty outbox, resets the delay. Any other failure still stops the service, as before.
+- The outbox worker (`src/adapters/outbound/outbox-worker.ts`) leaves the row unsent, logs the event ID and that message, adds 1 to the `outbox.publish.unroutable` counter (attribute `messaging.rabbitmq.routing_key`), and retries after 1 s, doubling up to 30 s. The delay is kept per worker, so replicas retry independently. A sent event, or an empty outbox, resets the delay. Any other failure still stops the service, as before.
 - Readiness is unchanged: the service can still serve and consume, so it stays ready.
-- `src/main.ts` prints the message of an `UnroutableMessage` in full, and still only the name of any other error. Its message holds only an exchange name and an event type, which are not secret. This covers the consumer path, where an unroutable republish to the service's own retry or dead-letter queue still stops the service, since it means the service's own topology is broken.
+- An unroutable republish by the consumer, to the service's own retry or dead-letter queue, still stops the service, since it means the service's own topology is broken. `src/startup.ts` now passes that `UnroutableMessage` on instead of replacing it with `RabbitMQ consumer failed`, as it still does for other consumer errors. Dead-letter redrive (`--redrive-dead-letters`) throws it unchanged.
+- `src/main.ts` prints the message of an `UnroutableMessage` in full, and still only the name of any other error. Its message holds only an exchange name and a routing key (an event type, or one of the service's own queue names), which are not secret.
 
 ## Consequences
 
-- A producer deployed before its subscribers keeps running and catches up by itself, but the events after the waiting one are held back too. The log line and the counter say which routing key needs a binding; alert on the counter rather than wait for a crash loop.
+- A producer deployed before its subscribers keeps running and catches up by itself, but the events after the waiting one are usually held back too. The log line and the counter say which routing key needs a binding; alert on the counter rather than wait for a crash loop.
 - The contract is unchanged: a row is marked sent only after RabbitMQ confirms and routes it.
-- `test/service-journey.test.mjs` publishes an event before its queue is bound, checks that the service stays ready and the row stays unsent, then binds the queue and receives the event.
+- `test/service-journey.test.mjs` publishes an event before its queue is bound, waits for the warning, checks that the service stays ready and the row stays unsent, then binds the queue and receives the event.

@@ -105,6 +105,7 @@ test("a running service migrates, reports readiness, and delivers an outbox even
         },
       },
     };
+    const warnings = vi.spyOn(console, "error");
     running = runService(config, stop.signal, consumer).catch((error) => {
       failure = error;
     });
@@ -140,8 +141,15 @@ test("a running service migrates, reports readiness, and delivers an outbox even
     );
     // Nothing subscribes to order.created yet: the event waits in the outbox
     // and the service keeps serving (ADR-012) until a queue is bound.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(failure).toBeUndefined();
+    await vi.waitFor(
+      () => {
+        if (failure) throw failure;
+        expect(warnings.mock.calls.flat().join("\n")).toContain(
+          'Outbox event journey-1 is waiting: RabbitMQ returned an unroutable message: no queue is bound to routing key "order.created" on exchange "service.events"',
+        );
+      },
+      { timeout: 10_000, interval: 100 },
+    );
     const ready = await fetch(`http://127.0.0.1:${port}/health/ready`);
     expect(ready.status).toBe(200);
     const waiting = await pool.query(
