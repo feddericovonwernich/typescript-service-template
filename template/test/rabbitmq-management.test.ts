@@ -41,7 +41,7 @@ function connectionName(value: Entry): unknown {
 // expect.objectContaining(fixture) as a predicate. Vitest types the matcher
 // as any, so it is read through the one method used here.
 interface Matcher {
-  asymmetricMatch(value: unknown): boolean;
+  asymmetricMatch: (value: unknown) => boolean;
 }
 function contains(value: unknown, fixture: object): boolean {
   const matcher = expect.objectContaining(fixture) as Matcher;

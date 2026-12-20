@@ -76,7 +76,7 @@ export const MAX_QUANTITY = 2147483647;
 export class InvalidOrder extends Error {}
 
 export function newOrder(id: string, item: string, quantity: number): Order {
-  if (!item.trim()) throw new InvalidOrder("An order needs an item");
+  if (item.trim() === "") throw new InvalidOrder("An order needs an item");
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
     throw new InvalidOrder(
       `Quantity must be a whole number from 1 to ${String(MAX_QUANTITY)}`,
@@ -98,14 +98,14 @@ import type { EventMessage } from "../messaging/contract.js";
 
 // What the orders use cases need from one database transaction.
 export interface OrdersUnitOfWork {
-  saveOrder(order: Order): Promise<void>;
-  markPaid(orderId: string): Promise<void>;
-  publish(event: EventMessage): Promise<void>;
+  saveOrder: (order: Order) => Promise<void>;
+  markPaid: (orderId: string) => Promise<void>;
+  publish: (event: EventMessage) => Promise<void>;
 }
 
 // Runs work in one transaction: everything commits together or nothing does.
 export interface Transactions<UnitOfWork> {
-  run<T>(work: (unitOfWork: UnitOfWork) => Promise<T>): Promise<T>;
+  run: <T>(work: (unitOfWork: UnitOfWork) => Promise<T>) => Promise<T>;
 }
 ```
 

@@ -25,7 +25,7 @@ export async function verifyBrokerIdentity(
   vhost: string,
 ): Promise<void> {
   try {
-    if (!connectionName) throw new Error("Missing connection identity");
+    if (connectionName === "") throw new Error("Missing connection identity");
     const deadline = Date.now() + 15000;
     for (;;) {
       const connections = await managementGet(
@@ -35,11 +35,11 @@ export async function verifyBrokerIdentity(
       if (!Array.isArray(connections)) throw new Error("Invalid connections");
       const matches = (connections as unknown[]).filter(
         (connection) =>
-          connection &&
           typeof connection === "object" &&
+          connection !== null &&
           "client_properties" in connection &&
-          connection.client_properties &&
           typeof connection.client_properties === "object" &&
+          connection.client_properties !== null &&
           "connection_name" in connection.client_properties &&
           connection.client_properties.connection_name === connectionName,
       );
@@ -47,8 +47,8 @@ export async function verifyBrokerIdentity(
       if (matches.length === 1) {
         const match = matches[0];
         if (
-          !match ||
           typeof match !== "object" ||
+          match === null ||
           !("vhost" in match) ||
           match.vhost !== vhost
         )
@@ -77,8 +77,8 @@ export async function verifyRetryPolicy(
       !Array.isArray(flags) ||
       !(flags as unknown[]).some(
         (flag) =>
-          flag &&
           typeof flag === "object" &&
+          flag !== null &&
           "name" in flag &&
           flag.name === "stream_queue" &&
           "state" in flag &&
@@ -102,8 +102,8 @@ export async function verifyRetryPolicy(
           throw new Error("Invalid queue");
         const args = details.arguments;
         if (
-          !args ||
           typeof args !== "object" ||
+          args === null ||
           !("x-queue-type" in args) ||
           args["x-queue-type"] !== "quorum" ||
           !("x-dead-letter-exchange" in args) ||
@@ -117,7 +117,8 @@ export async function verifyRetryPolicy(
           throw new Error("Invalid retry arguments");
         if (
           "effective_policy_definition" in details &&
-          details.effective_policy_definition != null
+          details.effective_policy_definition !== null &&
+          details.effective_policy_definition !== undefined
         ) {
           const policy = details.effective_policy_definition;
           if (typeof policy !== "object")
@@ -169,8 +170,8 @@ async function checkBindings(
         const found = new Set<string>();
         for (const binding of result as unknown[]) {
           if (
-            !binding ||
             typeof binding !== "object" ||
+            binding === null ||
             !("source" in binding) ||
             typeof binding.source !== "string"
           )
@@ -181,8 +182,8 @@ async function checkBindings(
             typeof binding.routing_key !== "string" ||
             !bindings.includes(binding.routing_key) ||
             !("arguments" in binding) ||
-            !binding.arguments ||
             typeof binding.arguments !== "object" ||
+            binding.arguments === null ||
             Array.isArray(binding.arguments) ||
             Object.keys(binding.arguments).length !== 0
           )

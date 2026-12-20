@@ -29,7 +29,7 @@ import type { MessageHandler } from "./application/messaging/ports.js";
 
 export interface ConsumerConfig<UnitOfWork> {
   handler: MessageHandler<UnitOfWork>;
-  bindUnitOfWork(client: PoolClient): UnitOfWork;
+  bindUnitOfWork: (client: PoolClient) => UnitOfWork;
 }
 
 async function closeResources(
@@ -43,7 +43,7 @@ async function closeResources(
       failures.push(error);
     }
   }
-  if (failures.length)
+  if (failures.length > 0)
     throw new AggregateError(failures, "Resource shutdown failed");
 }
 

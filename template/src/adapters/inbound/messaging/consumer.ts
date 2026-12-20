@@ -17,14 +17,14 @@ import {
 } from "./policy.js";
 
 export interface DeliveryServices {
-  handle(event: EventMessage): Promise<void>;
-  reportFailure(error: HandlerFailure, event: EventMessage): void;
-  publish(
+  handle: (event: EventMessage) => Promise<void>;
+  reportFailure: (error: HandlerFailure, event: EventMessage) => void;
+  publish: (
     exchange: string,
     routingKey: string,
     payload: Buffer,
     properties: Options.Publish,
-  ): Promise<void>;
+  ) => Promise<void>;
 }
 
 type Delivery = ConsumeMessage | GetMessage;
@@ -164,7 +164,7 @@ export async function redriveOne(
 ): Promise<boolean> {
   const queues = queueNames(identity);
   const message = await channel.get(queues.dead, { noAck: false });
-  if (!message) return false;
+  if (message === false) return false;
   const props = properties(message);
   const headers: Record<string, unknown> = { ...message.properties.headers };
   delete headers["x-service-retry-count"];

@@ -7,7 +7,7 @@ export interface EventMessage {
 export function validateEvent(event: EventMessage): void {
   for (const value of [event.id, event.type]) {
     if (
-      !value ||
+      value === "" ||
       value.includes("\0") ||
       Buffer.byteLength(value, "utf8") > 255
     ) {

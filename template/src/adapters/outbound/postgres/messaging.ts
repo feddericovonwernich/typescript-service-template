@@ -62,7 +62,7 @@ export async function inInboxTransaction(
       "INSERT INTO message_inbox (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id",
       [event.id],
     );
-    if (claim.rowCount) {
+    if ((claim.rowCount ?? 0) > 0) {
       try {
         await handler(client, event);
       } catch (error) {

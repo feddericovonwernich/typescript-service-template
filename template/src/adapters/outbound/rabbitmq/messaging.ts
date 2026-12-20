@@ -13,7 +13,7 @@ export class UnroutableMessage extends Error {
     readonly messageId: string | undefined,
   ) {
     super(
-      `RabbitMQ returned an unroutable message: no queue is bound to routing key "${routingKey}" on ${exchange ? `exchange "${exchange}"` : "the default exchange"}`,
+      `RabbitMQ returned an unroutable message: no queue is bound to routing key "${routingKey}" on ${exchange === "" ? "the default exchange" : `exchange "${exchange}"`}`,
     );
     this.name = "UnroutableMessage";
   }
@@ -50,8 +50,8 @@ export async function publishConfirmed(
         mandatory: true,
       },
       (error: unknown) => {
-        if (error) reject(error);
-        else resolve(undefined);
+        if (error === null || error === undefined) resolve(undefined);
+        else reject(error);
       },
     );
     await promise;
@@ -88,7 +88,11 @@ export async function declareTopology(
   )
     throw new Error("Invalid retry delay");
   for (const binding of bindings) {
-    if (!binding || binding.includes("\0") || Buffer.byteLength(binding) > 255)
+    if (
+      binding === "" ||
+      binding.includes("\0") ||
+      Buffer.byteLength(binding) > 255
+    )
       throw new Error("Invalid topic binding");
   }
   await channel.assertExchange("service.events", "topic", { durable: true });

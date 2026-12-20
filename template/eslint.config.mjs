@@ -41,6 +41,26 @@ const sharedRules = {
   "no-param-reassign": "error",
   // A private member never reassigned is marked `readonly`.
   "@typescript-eslint/prefer-readonly": "error",
+  // `==` converts types before comparing.
+  eqeqeq: ["error", "always"],
+  // `m(x: T): R` in a type checks its parameters loosely (bivariantly);
+  // `m: (x: T) => R` checks them strictly.
+  "@typescript-eslint/method-signature-style": ["error", "property"],
+  // Truthiness checks on strings and numbers, where "" or 0 silently count as
+  // false. Nullable objects may still be checked with `if (value)`.
+  "@typescript-eslint/strict-boolean-expressions": [
+    "error",
+    {
+      allowString: false,
+      allowNumber: false,
+      allowNullableObject: true,
+      allowNullableBoolean: false,
+      allowNullableString: false,
+      allowNullableNumber: false,
+      allowNullableEnum: false,
+      allowAny: false,
+    },
+  ],
   // Array.prototype.sort without a comparator sorts numbers as strings.
   "@typescript-eslint/require-array-sort-compare": "error",
 };
@@ -60,7 +80,13 @@ export default tseslint.config(
         tsconfigRootDir: import.meta.dirname,
       },
     },
-    rules: sharedRules,
+    rules: {
+      ...sharedRules,
+      // Exported functions declare what they return, so a layer's boundary
+      // changes only on purpose. (Not for tests: their helpers and contracts
+      // are not layer boundaries.)
+      "@typescript-eslint/explicit-module-boundary-types": "error",
+    },
   },
   {
     // The tests get the same type-aware rules as the service code, read

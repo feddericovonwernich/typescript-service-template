@@ -41,13 +41,13 @@ export async function runOutboxWorker(
       backoff = 0;
     } catch (error) {
       if (!(error instanceof UnroutableMessage)) throw error;
-      backoff = Math.min(backoff ? backoff * 2 : idleDelayMs, maxBackoffMs);
+      backoff = Math.min(backoff > 0 ? backoff * 2 : idleDelayMs, maxBackoffMs);
       wait = backoff;
       unroutable.add(1, { "messaging.rabbitmq.routing_key": error.routingKey });
       console.error(
         `Outbox event ${error.messageId ?? "(no ID)"} is waiting: ${error.message}. It stays in the outbox and is retried in ${String(wait)} ms.`,
       );
     }
-    if (wait) await sleep(wait, signal);
+    if (wait > 0) await sleep(wait, signal);
   }
 }

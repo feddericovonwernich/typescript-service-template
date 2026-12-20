@@ -112,7 +112,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   // Fail the test that left a service running, not whichever test runs next.
-  if (stuck.length) throw new Error("a service did not stop when aborted");
+  if (stuck.length > 0) throw new Error("a service did not stop when aborted");
 });
 const names = (entries: LogEntry[]) => entries.map((entry) => entry[0]);
 const deadLetter = (id: string) => ({

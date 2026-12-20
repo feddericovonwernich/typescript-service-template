@@ -62,7 +62,7 @@ async function run(
   const dispatchOne = vi.fn(async () => {
     const step = steps.shift();
     if (step === undefined) throw new Error("The script is used up");
-    if (!steps.length) stop.abort();
+    if (steps.length === 0) stop.abort();
     if (step instanceof Error) throw step;
     return step;
   });

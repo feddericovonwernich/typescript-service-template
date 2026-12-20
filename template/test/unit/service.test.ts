@@ -56,6 +56,10 @@ test("validates service configuration without disclosing values", () => {
   ]) {
     assert.throws(() => loadConfig({ ...env, [name]: "" }), /required/);
     assert.throws(
+      () => loadConfig({ ...env, [name]: undefined }),
+      new RegExp(`${name} is required`),
+    );
+    assert.throws(
       () => loadConfig({ ...env, [name]: "not-a-url-secret" }),
       (error) => error instanceof Error && !error.message.includes("secret"),
     );
