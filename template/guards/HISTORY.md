@@ -18,10 +18,10 @@ Some entries add lines such as **Not caught** (related mistakes the rule cannot 
 
 The `guard-history` and `guard-config` rules enforce these.
 
-- **Every rule has one complete entry,** with the five fields filled in and its registered scope. An entry without a rule is refused too.
+- **Every rule has one complete entry,** with the five fields filled in and its registered scope. An Active entry without a rule is refused too.
 - **Entries are never deleted.** To drop a rule, move its entry to Retired with a `Retired:` field giving the change, the date and the reason, in its own reviewed change.
 - **`Changed:` lines are never edited or deleted;** add a new one. With `--base`, as CI runs it, a deleted entry or an edited `Changed:` line is refused, so it can pass locally and fail in CI.
-- **Loosening a rule's configuration** (a higher limit, a new exclusion, a moved file, a changed `test_command`) needs a new `- **Changed:** <change>, <date>, <why>` line on that entry in the same change, or retiring the rule. A moved baseline or history is still compared with its old path.
+- **Loosening a rule's configuration** (a higher limit, a new exclusion, a moved file, a changed `test_command`) needs a new `- **Changed:** <change>, <date>, <why>` line on that entry in the same change, or retiring the rule. `guard-config` refuses it otherwise. A moved baseline or history is still compared with its old path, so a move never resets a ratchet.
 - **Each pattern** in `patterns` in `guards/config.json` is a rule of its own, with its own entry and the scope the pattern declares. Removing a pattern moves its entry to Retired in the same change.
 - **`guard-history` is always kept.** A kit rule you do not use is retired with its reason, not given an invented incident: remove it from `guards/rules/__init__.py`, delete its module and its check in `guards/checks/`, and move its entry to Retired, in one change. To use it later, restore them and move the entry back.
 
@@ -118,7 +118,7 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Scope:** tests
 - **Added:** local-fake-contract-parity, 2026-12-19
 - **Prevents:** a fake (a test in `test/unit/` or a helper elsewhere in `test/`) that assumes SQL or a RabbitMQ management API path or response that no container test checks against the real service.
-- **Incident:** the fast tests behind mutation testing (ADR-009) replace PostgreSQL and the RabbitMQ management API with fakes that wrote the exact SQL, management paths and response shapes inline. Nothing compared those with the real services: a wrong assumption passed every fast test, and the central gate's coverage threshold no longer needed the container tests (service-workflows#31).
+- **Incident:** the fast tests behind mutation testing (ADR-009) replace PostgreSQL and the RabbitMQ management API with fakes that wrote the exact SQL, management paths and response shapes inline. Nothing compared those with the real services: a wrong assumption would pass every fast test, and the central gate's coverage threshold no longer needed the container tests at all (service-workflows#31).
 - **Comply:** take the SQL, management API paths and healthy responses a fake uses from a module in `test/contracts/`. Import every name a fake takes from it in a container test directly in `test/`, and check it against the real service (`postgres-messaging` prepares each statement; `rabbitmq-management` asks a real broker). Install dependencies first, or the rule refuses.
 - **Negative cases:** build them by overriding a contract's healthy answer. A deliberately malformed answer without SQL or a path may stay inline.
 - **Imports:** the rule reads tests with the service's own TypeScript parser (`guards/rules/js_facts.mjs`). Only runtime imports count: declarations, `import()`, `require()` and re-exports, with paths resolved; not comments, strings or type-only imports.
