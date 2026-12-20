@@ -131,6 +131,29 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Comply:** fix the type error the compiler names; `pnpm run typecheck` shows the same errors. Type fakes with the library's and the service's own types; a cast is for handing a partial fake to an API that takes the full type, written once where the fake is made.
 - **Not caught:** type errors in files outside `src/` and `test/`, such as the root `*.mjs` configuration files.
 
+### toolchain-config-not-loosened
+- **Scope:** repo
+- **Added:** #55, 2026-12-20
+- **Prevents:** making a lint or type error go away by loosening the configuration instead of fixing the code:
+  - a rule turned off, downgraded, dropped or given other options;
+  - a file ESLint no longer lints, a new global ignore, or a new nested ESLint configuration;
+  - changed parser, project, settings or processor, or a removed plugin;
+  - weaker reporting of unused disable directives or inline configs;
+  - a compiler strictness flag turned off, or any other compiler option changed (`noCheck`, `paths`, `types`, `outDir`...);
+  - a `tsconfig` that covers less;
+  - a base configuration that cannot be resolved.
+
+  The base tree is extracted and resolved with ESLint's and TypeScript's own resolution, so presets, `extends`, local imports and nested configs count.
+- **Incident:** preventive (#49): `guard-config` protected only `guards/config.json`, and an agent could silence ESLint or `tsc` with a one-line config change that nothing questioned.
+- **Comply:** fix the code the rule or flag reports. When loosening (or a compiler option change, or a configuration refactor the base cannot resolve) is right, add `- **Changed:** <change>, <date>, <what and why>` to this entry in the same change. A disable comment is linted instead: it must name its rules, say why after `--`, and suppress something, and rules are never configured in comments.
+- **Not caught:**
+  - a `files` block narrowed so that it misses only files that do not exist yet;
+  - loosening outside ESLint and these two tsconfig files, such as a script that skips ESLint;
+  - a package update that changes a preset or plugin, since the base is resolved with the current packages;
+  - what a plugin or processor does, as opposed to its name.
+
+  Review those.
+
 ### fake-contracts-verified
 - **Scope:** tests
 - **Added:** local-fake-contract-parity, 2026-12-19
