@@ -259,7 +259,8 @@ test("redrive moves one dead letter back with a fresh retry count", async () => 
     headers: {
       trace: "t-1",
       "x-service-retry-count": 3,
-      "x-death": [death],
+      // A copy, so redriving cannot change the expected value in place.
+      "x-death": [structuredClone(death)],
     },
   });
   const channel = deadLetterChannel(delivery);

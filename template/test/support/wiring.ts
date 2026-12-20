@@ -58,11 +58,13 @@ export function wiredLike<Declared>(
 }
 
 /**
- * Use cases for a test that mocks routes.ts with a feature of its own. Its
- * use cases are not the UseCases a service declares, so this is the one place
- * that treats them as such. A guard rather than a cast: in the template
- * UseCases is still `object`, where a cast would be flagged as unnecessary,
- * and once a feature declares it a cast would be required.
+ * Use cases for a test that mocks routes.ts with a feature of its own. Type
+ * them as that feature's shape where they are made; they then stand in for
+ * the UseCases a service declares, which the mocked routes never read. A
+ * guard rather than a cast: in the template UseCases is still `object`,
+ * where a cast would be flagged as unnecessary, and once a feature declares
+ * it a cast would be required. ADR-014 lists this, with wiredLike's Proxy,
+ * as the casts tests may make beyond partial library fakes.
  */
 const standsInForUseCases = (value: object): value is UseCases =>
   typeof value === "object";

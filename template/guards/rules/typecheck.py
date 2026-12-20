@@ -40,7 +40,7 @@ def checked(context):
         if generated.returncode:
             yield root / 'buf.gen.yaml', 0, f'buf generate failed (exit {generated.returncode}): {tail(generated.stdout + generated.stderr)}'
             return
-    result = subprocess.run([str(root / TSC), '-p', CONFIG], cwd=root, capture_output=True, text=True)
+    result = subprocess.run([str(root / TSC), '-p', CONFIG, '--pretty', 'false'], cwd=root, capture_output=True, text=True)
     output = result.stdout + result.stderr
     matched = False
     for line in output.splitlines():

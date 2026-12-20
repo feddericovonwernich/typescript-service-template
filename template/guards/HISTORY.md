@@ -50,7 +50,7 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Changed:** local-mutation-unit-tests, 2026-12-19, `test/` now allows a `unit/` folder (holding only test files) for the fast tests that mutation testing runs, so container tests never run once per mutant (#14, ADR-009).
 - **Changed:** local-fake-contract-parity, 2026-12-19, `test/` now allows a `contracts/` folder (holding only modules) for what the fakes assume about PostgreSQL and RabbitMQ, which container tests check against the real services (`fake-contracts-verified`, ADR-010).
 - **Changed:** local-contract-mutation, 2026-12-19, the root now allows `stryker.contracts.config.mjs`, the mutation-testing configuration for `test/contracts/` that the `contract-mutation` job runs against the container tests (#33, ADR-011).
-- **Changed:** local-typed-tests, 2026-12-20, the root now allows `tsconfig.test.json`, which type-checks the tests with the service code; `tsconfig.json` stays the build configuration the central gate uses (#45, ADR-014).
+- **Changed:** #51, 2026-12-20, the root now allows `tsconfig.test.json`, which type-checks the tests with the service code; `tsconfig.json` stays the build configuration the central gate uses (#45, ADR-014).
 
 ### agent-skills-discoverable
 - **Scope:** repo
@@ -125,7 +125,7 @@ The `guard-history` and `guard-config` rules enforce these.
 
 ### tests-typecheck
 - **Scope:** tests
-- **Added:** local-typed-tests, 2026-12-20
+- **Added:** #51, 2026-12-20
 - **Prevents:** tests, or the service code they import, that do not type-check under `tsconfig.test.json`.
 - **Incident:** the tests were JavaScript, and `tsconfig.json` covers only `src/` because the central quality gate builds `dist/` from it, so no type checker read a test. Agents write most of the tests, and mutation testing trusts them (#45, ADR-014).
 - **Comply:** fix the type error the compiler names; `pnpm run typecheck` shows the same errors. Type fakes with the library's and the service's own types; a cast is for handing a partial fake to an API that takes the full type, written once where the fake is made.

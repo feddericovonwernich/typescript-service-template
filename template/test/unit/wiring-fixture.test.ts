@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { FastifyPluginCallback } from "fastify";
 import {
@@ -61,7 +62,9 @@ test.each<[string, Probed, Registers]>([
   [
     "a declared nested use case differs",
     { orders: { place: reject } },
-    (u) => u.orders?.place !== routes.unwired.orders?.place,
+    (u) =>
+      typeof u.orders?.place === "function" &&
+      u.orders.place !== routes.unwired.orders?.place,
   ],
   [
     "an undeclared nested use case is a function",
@@ -88,7 +91,8 @@ test("stubs reject, and none looks like a promise", async () => {
     "useCases.other.deep is a stub",
   );
   expect(wired.then).toBeUndefined();
-  expect(wired.other?.then).toBeUndefined();
+  assert(wired.other);
+  expect(wired.other.then).toBeUndefined();
   expect(Object.keys(wired)).toEqual(["orders"]);
   for (const leaf of [null, undefined, false, 3]) {
     expect(() => wiredLike({ orders: { place: leaf } })).toThrow(

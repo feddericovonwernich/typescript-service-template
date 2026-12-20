@@ -84,6 +84,7 @@
       "*.test.ts"
     ],
     "test/contracts": ["*.ts"],
+    "test/support": ["*.ts"],
     "src/contracts": [
       "generated/"
     ]

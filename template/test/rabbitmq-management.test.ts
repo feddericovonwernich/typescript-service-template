@@ -38,14 +38,14 @@ function connectionName(value: Entry): unknown {
   const properties = value.client_properties;
   return isEntry(properties) ? properties.connection_name : undefined;
 }
-// expect.objectContaining(fixture) as a predicate.
+// expect.objectContaining(fixture) as a predicate. Vitest types the matcher
+// as any, so it is read through the one method used here.
+interface Matcher {
+  asymmetricMatch(value: unknown): boolean;
+}
 function contains(value: unknown, fixture: object): boolean {
-  try {
-    expect(value).toEqual(expect.objectContaining(fixture));
-    return true;
-  } catch {
-    return false;
-  }
+  const matcher = expect.objectContaining(fixture) as Matcher;
+  return matcher.asymmetricMatch(value);
 }
 
 // The fakes in test/unit/ answer management API requests from

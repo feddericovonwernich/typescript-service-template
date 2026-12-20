@@ -20,13 +20,15 @@ All 24 files under `template/test/` were `.mjs`. `tsconfig.json` includes only `
 
 Option 1.
 
-- Tests, test helpers (`test/support/`) and the fakes' contracts (`test/contracts/`) are `.ts`. The layout no longer accepts `.mjs` there.
+- Tests, test helpers (`test/support/`) and the fakes' contracts (`test/contracts/`) are `.ts`. The layout no longer accepts `.mjs` there, and `test/support/` now accepts only `.ts`.
 - `tsconfig.test.json` adds `allowImportingTsExtensions`, so tests import `.ts` files directly, as Vitest resolves them.
 - `pnpm run typecheck` checks both configurations. The `tests-typecheck` guard rule generates the Protobuf code and runs `tsc -p tsconfig.test.json`, so the `guards` CI job refuses a test that does not type-check.
 - `eslint.config.mjs` lints `test/**/*.ts` and `vitest.config.ts` with `strictTypeChecked` through `tsconfig.test.json`, plus `@vitest/eslint-plugin`'s recommended rules. `no-focused-tests`, `no-disabled-tests`, `expect-expect` and `valid-expect` (always awaited) are errors.
   - `@vitest/eslint-plugin` is pinned at 1.6.27, the last version that supports TypeScript 5.9.3, which the central gate pins.
 - One rule is off for tests: `@typescript-eslint/require-await`, because fakes implement async interfaces without awaiting anything.
-- Casts are allowed in tests only to hand a partial fake to an API typed with the full library type, written once where the fake is created, with a comment. `wiredLike` (ADR-013) also casts its Proxy, since TypeScript cannot describe an object that answers every property name.
+- Casts are allowed in tests only to hand a partial fake to an API typed with the full library type, written once where the fake is created, with a comment. Two helpers in `test/support/wiring.ts` are the only other exceptions:
+  - `wiredLike` (ADR-013) casts its Proxy, since TypeScript cannot describe an object that answers every property name.
+  - `mockedUseCases` passes the use cases of a test that mocks `routes.ts` with its own feature as the service's `UseCases`, which the mocked routes never read. The test types them as its own feature's shape first.
 
 ## Consequences
 

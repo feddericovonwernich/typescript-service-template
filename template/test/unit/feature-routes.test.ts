@@ -50,7 +50,8 @@ test("feature routes are registered and described even when nothing is wired", a
 });
 
 test("feature routes call the use cases createApp is given", async () => {
-  const app = createApp(ready, mockedUseCases({ probe: async () => "wired" }));
+  const useCases: ProbeUseCases = { probe: async () => "wired" };
+  const app = createApp(ready, mockedUseCases(useCases));
   try {
     const response = await app.inject({ method: "GET", url: "/probe" });
     expect([response.statusCode, response.json()]).toEqual([
