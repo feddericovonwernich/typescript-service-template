@@ -289,33 +289,25 @@ export function orderRoutes(
 }
 ```
 
-`createApp` in `src/app.ts` serves only the health routes. Register the feature's routes there **always**, and pass in only the use cases they call. The quality gate builds the OpenAPI description by calling `createApp` with no use cases, and compares it with the base branch; a route registered only when wired would be missing from that check. Without wiring, the route answers 500.
+Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.mjs` fails if the routes differ between an unwired app and one with every use case wired.
+
+In `routes.ts`, list the use case, what it does before it is wired (it rejects, so the route answers 500), and the routes:
 
 ```ts
-import swagger from "@fastify/swagger";
-import { metrics, trace, type Span } from "@opentelemetry/api";
-import Fastify from "fastify";
-import { orderRoutes } from "./adapters/inbound/http/orders.js";
-import type { Order } from "./domain/order.js";
+import type { FastifyPluginCallback } from "fastify";
+import type { Order } from "../../../domain/order.js";
+import { orderRoutes } from "./orders.js";
 
-// The use cases the HTTP routes call. The routes are always registered, so the OpenAPI
-// description includes them even when nothing is wired, as when the quality gate generates it.
 export interface UseCases {
   placeOrder: (input: { item: string; quantity: number }) => Promise<Order>;
 }
 
-const unwired: UseCases = {
+export const unwired: UseCases = {
   placeOrder: () => Promise.reject(new Error("placeOrder is not wired")),
 };
 
-export function createApp(
-  checkReadiness: () => Promise<void>,
-  useCases: UseCases = unwired,
-) {
-  // ... the health routes, unchanged ...
-  void app.register(orderRoutes(useCases.placeOrder));
-  return app;
-}
+export const featureRoutes: ((useCases: UseCases) => FastifyPluginCallback)[] =
+  [(useCases) => orderRoutes(useCases.placeOrder)];
 ```
 
 `test/unit/http-app.test.mjs` checks the exact list of paths in the OpenAPI description. Add `"/orders"` to it.
