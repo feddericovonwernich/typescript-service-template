@@ -134,7 +134,10 @@ test("the default pause ends early when the worker is stopped", async () => {
 });
 
 test("refuses a delay that is not a positive number", async () => {
-  const dispatchOne = vi.fn(async () => false);
+  // Throws, so a delay that slipped through fails here instead of looping.
+  const dispatchOne = vi.fn(async (): Promise<boolean> => {
+    throw new Error("unexpected dispatch");
+  });
   for (const options of [
     { idleDelayMs: 0 },
     { idleDelayMs: -1 },

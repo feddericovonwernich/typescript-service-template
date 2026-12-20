@@ -33,7 +33,7 @@ These go in `sharedRules` (ADR-015), for the service code and the tests:
 
 `explicit-module-boundary-types` applies to `src/` only. It keeps a layer's exported functions from changing their return type by accident. The tests' helpers and contracts are not layer boundaries, and their return types follow their fixtures.
 
-The code was rewritten to the same behavior:
+The code was rewritten to the same behavior for every valid input, within the limits below:
 - `createApp` declares `FastifyInstance`;
 - `MessageHandler`, `ConsumerConfig` and `DeliveryServices` use property signatures;
 - each truthiness check became the explicit comparison it stood for.
