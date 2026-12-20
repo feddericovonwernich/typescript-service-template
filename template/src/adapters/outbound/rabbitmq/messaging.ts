@@ -5,6 +5,20 @@ import {
   validateEvent,
 } from "../../../application/messaging/contract.js";
 
+/** RabbitMQ returned a mandatory publish because no queue is bound to its routing key. */
+export class UnroutableMessage extends Error {
+  constructor(
+    readonly exchange: string,
+    readonly routingKey: string,
+    readonly messageId: string | undefined,
+  ) {
+    super(
+      `RabbitMQ returned an unroutable message: no queue is bound to routing key "${routingKey}" on ${exchange ? `exchange "${exchange}"` : "the default exchange"}`,
+    );
+    this.name = "UnroutableMessage";
+  }
+}
+
 export async function publishConfirmed(
   channel: ConfirmChannel,
   exchange: string,
@@ -42,7 +56,7 @@ export async function publishConfirmed(
     );
     await promise;
     if (result.returned)
-      throw new Error("RabbitMQ returned an unroutable message");
+      throw new UnroutableMessage(exchange, routingKey, properties.messageId);
   } finally {
     channel.removeListener("return", onReturn);
   }

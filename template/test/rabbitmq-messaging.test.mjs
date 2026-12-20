@@ -108,7 +108,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
         type: "brand.new",
         payload: Buffer.from([1]),
       }),
-    ).rejects.toThrow("unroutable");
+    ).rejects.toThrow('no queue is bound to routing key "brand.new"');
     await channel.bindQueue(
       "service.inventory.messages",
       "service.events",

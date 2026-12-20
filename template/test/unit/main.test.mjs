@@ -114,3 +114,17 @@ test("a failure is reported by name only and sets the exit code", async () => {
     process.exitCode = undefined;
   }
 });
+
+test("an unroutable message is reported with its routing key", async () => {
+  const { UnroutableMessage } =
+    await import("../../src/adapters/outbound/rabbitmq/messaging.ts");
+  calls.result = async () => {
+    throw new UnroutableMessage("", "service.orders-api.messages.retry", "m-1");
+  };
+  await main();
+  await vi.waitFor(() => expect(process.exitCode).toBe(1));
+  expect(console.error).toHaveBeenLastCalledWith(
+    "Service failed:",
+    'UnroutableMessage: RabbitMQ returned an unroutable message: no queue is bound to routing key "service.orders-api.messages.retry" on the default exchange',
+  );
+});

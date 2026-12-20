@@ -311,6 +311,31 @@ test("a failing outbox worker stops the service", async () => {
   await expect(within(running)).rejects.toBe(error);
 });
 
+test("an unroutable event waits in the outbox while the service keeps running", async () => {
+  const row = { id: "m-1", event_type: "new.type", payload: Buffer.from("x") };
+  state.outbox.push(row);
+  const publish = channel.publish.getMockImplementation();
+  channel.publish.mockImplementationOnce((...args) => {
+    const [exchange, routingKey, content, options] = args;
+    channel.emit("return", {
+      fields: { exchange, routingKey },
+      content,
+      properties: options,
+    });
+    state.outbox.unshift(row); // the transaction rolled back
+    return publish(...args);
+  });
+  const { stop, running } = await started();
+  await vi.waitFor(() => expect(channel.publish).toHaveBeenCalledTimes(2), {
+    timeout: 3000,
+  });
+  expect(console.error.mock.calls[0][0]).toMatch(
+    /^Outbox event m-1 is waiting: .*"new\.type"/,
+  );
+  stop.abort();
+  await within(running);
+});
+
 test("consumes through the inbox with the bound unit of work", async () => {
   const handled = [];
   const consumer = {

@@ -1,0 +1,111 @@
+import { metrics } from "@opentelemetry/api";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { runOutboxWorker } from "../../src/adapters/outbound/outbox-worker.ts";
+import { UnroutableMessage } from "../../src/adapters/outbound/rabbitmq/messaging.ts";
+
+const counts = [];
+beforeAll(() => {
+  metrics.setGlobalMeterProvider({
+    getMeter: (meter) => ({
+      createCounter: (counter) => ({
+        add: (value, attributes) =>
+          counts.push({ meter, counter, value, attributes }),
+      }),
+    }),
+  });
+});
+beforeEach(() => {
+  counts.length = 0;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const unroutable = () =>
+  new UnroutableMessage("service.events", "orders.order-placed", "m-1");
+
+// Runs the worker over scripted dispatch results; it stops once the script
+// is used up and records every pause.
+async function run(script, options = {}) {
+  const stop = new AbortController();
+  const waits = [];
+  const steps = [...script];
+  const dispatchOne = vi.fn(async () => {
+    const step = steps.shift();
+    if (!steps.length) stop.abort();
+    if (step instanceof Error) throw step;
+    return step;
+  });
+  const sleep = vi.fn(async (ms, signal) => {
+    expect(signal).toBe(stop.signal);
+    waits.push(ms);
+  });
+  await runOutboxWorker(dispatchOne, stop.signal, { sleep, ...options });
+  return { waits, dispatchOne };
+}
+
+test("sends back to back and pauses only when the outbox is empty", async () => {
+  const { waits, dispatchOne } = await run([true, true, false, true]);
+  expect(dispatchOne).toHaveBeenCalledTimes(4);
+  expect(waits).toEqual([1000]);
+});
+
+test("an unroutable event waits with a doubling, capped delay and the worker keeps going", async () => {
+  const { waits } = await run(
+    [...Array.from({ length: 7 }, unroutable), true, unroutable(), false],
+    { idleDelayMs: 100, maxBackoffMs: 3000 },
+  );
+  expect(waits).toEqual([100, 200, 400, 800, 1600, 3000, 3000, 100, 100]);
+  expect(console.error).toHaveBeenCalledTimes(8);
+  expect(counts).toHaveLength(8);
+  expect(counts[0]).toEqual({
+    meter: "service-outbox",
+    counter: "outbox.publish.unroutable",
+    value: 1,
+    attributes: { "messaging.rabbitmq.routing_key": "orders.order-placed" },
+  });
+  expect(console.error).toHaveBeenNthCalledWith(
+    2,
+    'Outbox event m-1 is waiting: RabbitMQ returned an unroutable message: no queue is bound to routing key "orders.order-placed" on exchange "service.events". It stays in the outbox and is retried in 200 ms.',
+  );
+});
+
+test("an event without an ID is still reported", async () => {
+  await run([new UnroutableMessage("service.events", "a.b", undefined), true]);
+  expect(console.error.mock.calls[0][0]).toMatch(/^Outbox event \(no ID\) /);
+});
+
+test("any other failure stops the worker", async () => {
+  const error = new Error("database down");
+  const stop = new AbortController();
+  await expect(
+    runOutboxWorker(
+      async () => {
+        throw error;
+      },
+      stop.signal,
+      { sleep: vi.fn() },
+    ),
+  ).rejects.toBe(error);
+  expect(console.error).not.toHaveBeenCalled();
+});
+
+test("the default pause ends early when the worker is stopped", async () => {
+  const stop = new AbortController();
+  const started = Date.now();
+  const worker = runOutboxWorker(async () => false, stop.signal, {
+    idleDelayMs: 60_000,
+  });
+  setTimeout(() => stop.abort(), 20);
+  await worker;
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test("a stopped worker does not dispatch", async () => {
+  const stop = new AbortController();
+  stop.abort();
+  const dispatchOne = vi.fn();
+  await runOutboxWorker(dispatchOne, stop.signal);
+  expect(dispatchOne).not.toHaveBeenCalled();
+});

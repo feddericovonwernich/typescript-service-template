@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { connect, type ChannelModel, type ConfirmChannel } from "amqplib";
 import type { FastifyInstance } from "fastify";
@@ -16,6 +15,7 @@ import {
   publishConfirmed,
   publishEvent,
 } from "./adapters/outbound/rabbitmq/messaging.js";
+import { runOutboxWorker } from "./adapters/outbound/outbox-worker.js";
 import { consume, redriveOne } from "./adapters/inbound/messaging/consumer.js";
 import {
   verifyBindings,
@@ -180,21 +180,10 @@ export async function runService<UnitOfWork>(
       });
     }
     await app.listen({ host: config.host, port: config.port });
-    const worker = (async () => {
-      while (!signal.aborted) {
-        const sent = await dispatchOne(pool, (event) =>
-          publishEvent(activeChannel, event),
-        );
-        if (!sent) {
-          try {
-            await delay(1000, undefined, { signal });
-          } catch (error) {
-            if (!(error instanceof Error) || error.name !== "AbortError")
-              throw error;
-          }
-        }
-      }
-    })();
+    const worker = runOutboxWorker(
+      () => dispatchOne(pool, (event) => publishEvent(activeChannel, event)),
+      signal,
+    );
     const stopped = Promise.withResolvers<undefined>();
     if (signal.aborted) stopped.resolve(undefined);
     else

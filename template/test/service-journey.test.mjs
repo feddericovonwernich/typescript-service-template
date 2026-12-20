@@ -94,11 +94,6 @@ test("a running service migrates, reports readiness, and delivers an outbox even
     }
     await channel.assertExchange("service.events", "topic", { durable: true });
     await channel.assertQueue("service.billing.messages", { durable: true });
-    await channel.bindQueue(
-      "service.billing.messages",
-      "service.events",
-      "order.created",
-    );
     const consumer = {
       bindUnitOfWork: (client) => ({
         record: (id) =>
@@ -143,6 +138,22 @@ test("a running service migrates, reports readiness, and delivers an outbox even
       "INSERT INTO message_outbox (id, event_type, payload) VALUES ($1, $2, $3)",
       ["journey-1", "order.created", Buffer.from([255, 0, 128])],
     );
+    // Nothing subscribes to order.created yet: the event waits in the outbox
+    // and the service keeps serving (ADR-012) until a queue is bound.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(failure).toBeUndefined();
+    const ready = await fetch(`http://127.0.0.1:${port}/health/ready`);
+    expect(ready.status).toBe(200);
+    const waiting = await pool.query(
+      "SELECT sent_at FROM message_outbox WHERE id = $1",
+      ["journey-1"],
+    );
+    expect(waiting.rows).toEqual([{ sent_at: null }]);
+    await channel.bindQueue(
+      "service.billing.messages",
+      "service.events",
+      "order.created",
+    );
     let message;
     await vi.waitFor(
       async () => {
@@ -152,7 +163,7 @@ test("a running service migrates, reports readiness, and delivers an outbox even
         });
         expect(message).toBeTruthy();
       },
-      { timeout: 10_000, interval: 100 },
+      { timeout: 20_000, interval: 100 },
     );
     expect(message.properties.messageId).toBe("journey-1");
     expect(message.properties.type).toBe("order.created");
