@@ -19,31 +19,28 @@ You need Node.js (the version in `template/.nvmrc`), pnpm (the version in `packa
 ```sh
 node generate.mjs orders-api github-owner ../orders-api   # service name, GitHub owner, destination
 cd ../orders-api
-git init
+git init -b main
 pnpm install --frozen-lockfile --ignore-scripts
 git config core.hooksPath .githooks                       # run the quality gate before each commit
 ```
 
-The generator checks the names, refuses a destination that already exists, and sets the package name and author. Then read the new service's `README.md`.
+The service name uses lowercase letters, digits and single hyphens. The destination must not exist yet, its parent folder must exist, and it must be outside `template/`. The generator sets the package name and author.
 
-On GitHub, protect `main`: require pull requests and the checks a generated service runs (see below).
+Then read the new service's `README.md`. On GitHub, protect `main` by requiring pull requests and the checks marked required below.
 
 ## Checks
 
-| Check                                  | What it does                                                                                                                                                        | Runs on                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `central-quality / typescript-quality` | The shared quality gate from service-workflows: build, lint, tests, coverage, architecture rules, Protobuf and OpenAPI compatibility, licenses and vulnerabilities. | PRs                                               |
-| `guards`                               | The repository guards.                                                                                                                                              | PRs and pushes to `main`                          |
-| `contract-mutation`                    | Changes each value the fakes assume about PostgreSQL and RabbitMQ (`test/contracts/`), and needs a container test to fail for every change.                         | PRs and pushes to `main`                          |
-| `mutation` workflow                    | Mutation testing of the production code against the fast unit tests. Slow, so it is never a PR check.                                                               | Started by hand                                   |
-| `publish image` workflow               | Runs the quality gate, then builds, scans and publishes the image.                                                                                                  | Pushes to `main`, or started by hand for a branch |
+| Check                                  | What it does                                                                                                                                                                                                                                                                                                  | Runs on                                                  | Required in a generated service | Required here |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------- | ------------- |
+| `central-quality / typescript-quality` | The shared quality gate from service-workflows: build, lint, tests, coverage, architecture rules, Protobuf and OpenAPI compatibility, licenses and vulnerabilities. Here it runs on a service freshly generated from the PR ([ADR-005](docs/decisions/ADR-005-gate-a-generated-service-on-pull-requests.md)). | PRs. On `main`, `publish image` runs it before building. | yes                             | yes           |
+| `guards`                               | The guard rules and their own checks (not the tests). Here they run in `template/`.                                                                                                                                                                                                                           | PRs and pushes to `main`                                 | yes                             | yes           |
+| `contract-mutation`                    | Changes each value the fakes assume about PostgreSQL and RabbitMQ (`template/test/contracts/`), and needs a container test to fail for every change.                                                                                                                                                          | PRs and pushes to `main`                                 | yes                             | yes           |
+| `generator`                            | `generate.test.mjs` generates two services and checks them, and checks that the architecture rules match the central copy.                                                                                                                                                                                    | PRs and pushes to `main`                                 | (not in a service)              | yes           |
+| `arm64-image`                          | Builds the image on ARM64 and checks that it reaches readiness ([ADR-006](docs/decisions/ADR-006-verify-arm64-in-ci.md)).                                                                                                                                                                                     | PRs and pushes to `main`                                 | (not in a service)              | yes           |
+| `mutation` workflow                    | Mutation testing of the production code against the fast unit tests. Slow, so it is never a PR check.                                                                                                                                                                                                         | Started by hand                                          | no                              | no            |
+| `publish image` workflow               | Runs the quality gate, then builds, scans and publishes the image. Here it builds `template/` itself.                                                                                                                                                                                                         | Pushes to `main`, or started by hand for a branch        | no                              | no            |
 
-A generated service should require the first three. This template repository requires the same three, plus:
-
-- `generator`: `generate.test.mjs` generates two services and checks them. It also checks that the architecture rules match the central copy.
-- `arm64-image`: builds the image on ARM64 and checks that it reaches readiness ([ADR-006](docs/decisions/ADR-006-verify-arm64-in-ci.md)).
-
-Here the quality gate runs on a service freshly generated from the PR ([ADR-005](docs/decisions/ADR-005-gate-a-generated-service-on-pull-requests.md)). Run `node --test generate.test.mjs` to check generation locally.
+Run `node --test generate.test.mjs` to check generation locally.
 
 ## More
 

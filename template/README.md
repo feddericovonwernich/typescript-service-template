@@ -14,57 +14,69 @@ pnpm test                             # unit tests and container tests
 python3 guards/run.py                 # guards, their own checks, then the tests
 ```
 
-To run the service, build it, set the configuration below, and start it:
+## Run the service
+
+First set up PostgreSQL and RabbitMQ. RabbitMQ needs the retry-queue policy and feature flag described in [the service design](docs/DESIGN.md#messaging). On startup the service checks them through the management API and exits if they are missing, even when it consumes nothing. Then set the configuration below and run:
 
 ```sh
 pnpm run build
 pnpm start
 ```
 
+On startup the service runs its migrations, checks RabbitMQ, serves HTTP and starts sending events from its outbox.
+
+- `GET /health/live`: the process is running.
+- `GET /health/ready`: PostgreSQL answers and this service's RabbitMQ queue exists.
+
+It only consumes events once `src/main.ts` passes a `ConsumerConfig` (your message handler and unit-of-work factory) as the third argument to `runService`. To return dead-lettered messages to the queue, see [the service design](docs/DESIGN.md#messaging).
+
 ## Configuration
 
-| Variable                          | Required | Meaning                                                                                                                                            |
-| --------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_DATABASE_URL`            | yes      | PostgreSQL URL (`postgres://` or `postgresql://`).                                                                                                 |
-| `SERVICE_RABBITMQ_URL`            | yes      | RabbitMQ URL (`amqp://` or `amqps://`). Its path is the virtual host.                                                                              |
-| `SERVICE_RABBITMQ_MANAGEMENT_URL` | yes      | RabbitMQ management API for the same broker and virtual host. The service uses it to check its queues, bindings and retry policy before consuming. |
-| `SERVICE_OTLP_ENDPOINT`           | yes      | OpenTelemetry collector (`http://` or `https://`).                                                                                                 |
-| `SERVICE_IDENTITY`                | no       | Names this service's queues. Defaults to the package name.                                                                                         |
-| `SERVICE_EVENT_BINDINGS`          | no       | Comma-separated event patterns this service subscribes to.                                                                                         |
-| `SERVICE_HOST`, `SERVICE_PORT`    | no       | Listen address. Default `0.0.0.0` and `8080`.                                                                                                      |
+| Variable                          | Required | Meaning                                                                                                                                                                         |
+| --------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_DATABASE_URL`            | yes      | PostgreSQL URL (`postgres://` or `postgresql://`).                                                                                                                              |
+| `SERVICE_RABBITMQ_URL`            | yes      | RabbitMQ URL (`amqp://` or `amqps://`). Its path is the percent-encoded virtual host: for the default `/`, leave the path out or write `/%2F`. A bare trailing `/` is rejected. |
+| `SERVICE_RABBITMQ_MANAGEMENT_URL` | yes      | Base URL of the RabbitMQ management API for the same broker and virtual host, with credentials that can read its metadata.                                                      |
+| `SERVICE_OTLP_ENDPOINT`           | yes      | Base URL of an OTLP/HTTP collector, such as `http://collector:4318`. The service appends `v1/traces` and `v1/metrics`.                                                          |
+| `SERVICE_IDENTITY`                | no       | Names this service's queues. Defaults to the package name.                                                                                                                      |
+| `SERVICE_EVENT_BINDINGS`          | no       | Comma-separated event patterns this service subscribes to.                                                                                                                      |
+| `SERVICE_HOST`, `SERVICE_PORT`    | no       | Listen address. Default `0.0.0.0` and `8080`.                                                                                                                                   |
 
 The URLs may contain credentials. The service never logs them; never commit them.
 
-On startup the service runs its migrations and starts sending events from its outbox. It only consumes events once you pass a real handler to `runService` in `src/startup.ts`.
-
-- `GET /health/live`: the process is running.
-- `GET /health/ready`: PostgreSQL and RabbitMQ are reachable.
-
 ## Where things live
 
-| Path                                              | What                                                                                                         |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `src/domain/`, `src/application/`                 | Business rules, and the ports (interfaces) they need. They never import infrastructure.                      |
-| `src/adapters/inbound/`, `src/adapters/outbound/` | HTTP, PostgreSQL and RabbitMQ implementations of those ports.                                                |
-| `src/startup.ts`                                  | Wires the adapters together.                                                                                 |
-| `migrations/`                                     | SQL migrations.                                                                                              |
-| `proto/`                                          | Protobuf event contracts.                                                                                    |
-| `test/unit/`                                      | Fast tests with fakes, no containers.                                                                        |
-| `test/`                                           | Container tests against real PostgreSQL and RabbitMQ.                                                        |
-| `test/contracts/`                                 | What the fakes assume about PostgreSQL and RabbitMQ. The container tests check it against the real services. |
-| `guards/`                                         | Repository guards. [The guard history](guards/HISTORY.md) explains each rule.                                |
+| Path                       | What                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`              | Entry point: reads the configuration and calls `runService`, or redrives dead letters.                        |
+| `src/startup.ts`           | Wires the adapters together: migrations, broker checks, HTTP, outbox and consumer.                            |
+| `src/app.ts`               | The HTTP app and its routes, including health.                                                                |
+| `src/config.ts`            | Reads and validates the environment variables.                                                                |
+| `src/telemetry.ts`         | OpenTelemetry setup.                                                                                          |
+| `src/domain/`              | Business rules. Not in the template; create it for your own. It never imports infrastructure.                 |
+| `src/application/`         | Use cases and the ports (interfaces) they need, such as the messaging ports. It never imports infrastructure. |
+| `src/adapters/inbound/`    | The RabbitMQ consumer and the broker checks.                                                                  |
+| `src/adapters/outbound/`   | PostgreSQL, and RabbitMQ publishing and the outbox.                                                           |
+| `src/contracts/generated/` | Code generated from `proto/` by `pnpm run proto:generate`. Not committed.                                     |
+| `migrations/`              | SQL migrations.                                                                                               |
+| `proto/`                   | Protobuf event contracts.                                                                                     |
+| `test/unit/`               | Fast tests with fakes, no containers.                                                                         |
+| `test/`                    | Container tests against real PostgreSQL and RabbitMQ.                                                         |
+| `test/contracts/`          | What the fakes assume about PostgreSQL and RabbitMQ. The container tests check it against the real services.  |
+| `guards/`                  | Repository guards. [The guard history](guards/HISTORY.md) explains each rule.                                 |
+| `docs/`                    | [The service design](docs/DESIGN.md) and [decision records](docs/decisions/README.md).                        |
 
 ## Checks
 
-| Check                                  | What it does                                                                                                                                                                                                                                                                      | Runs on                                           |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `central-quality / typescript-quality` | The shared [quality gate](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md): build, lint, tests, coverage, architecture rules, Protobuf and OpenAPI compatibility, licenses and vulnerabilities. The pre-commit hook runs the same gate. | PRs                                               |
-| `guards`                               | `python3 guards/run.py`, compared with the PR base.                                                                                                                                                                                                                               | PRs and pushes to `main`                          |
-| `contract-mutation`                    | Changes each value in `test/contracts/`, and needs a container test to fail for every change (`pnpm run test:contract-mutation`).                                                                                                                                                 | PRs and pushes to `main`                          |
-| `mutation` workflow                    | Mutation testing of the production code against `test/unit/`. Slow, so it is never a PR check.                                                                                                                                                                                    | Started by hand                                   |
-| `publish image` workflow               | Runs the quality gate, then builds, scans and publishes the image to GHCR.                                                                                                                                                                                                        | Pushes to `main`, or started by hand for a branch |
+| Check                                  | What it does                                                                                                                                                                                                                                                                      | Runs on                                                  | Required |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------- |
+| `central-quality / typescript-quality` | The shared [quality gate](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md): build, lint, tests, coverage, architecture rules, Protobuf and OpenAPI compatibility, licenses and vulnerabilities. The pre-commit hook runs the same gate. | PRs. On `main`, `publish image` runs it before building. | yes      |
+| `guards`                               | `python3 guards/run.py --checks`: the guard rules and their own checks, not the tests. Compared with the PR base, or on pushes with the previous commit.                                                                                                                          | PRs and pushes to `main`                                 | yes      |
+| `contract-mutation`                    | Changes each value in `test/contracts/`, and needs a container test to fail for every change (`pnpm run test:contract-mutation`).                                                                                                                                                 | PRs and pushes to `main`                                 | yes      |
+| `mutation` workflow                    | Mutation testing of the production code against `test/unit/`. Slow, so it is never a PR check.                                                                                                                                                                                    | Started by hand                                          | no       |
+| `publish image` workflow               | Runs the quality gate, then builds, scans and publishes the image to GHCR.                                                                                                                                                                                                        | Pushes to `main`, or started by hand for a branch        | no       |
 
-Protect `main` by requiring pull requests and the first three checks.
+Protect `main` by requiring pull requests and the checks marked required.
 
 ## Licenses
 
