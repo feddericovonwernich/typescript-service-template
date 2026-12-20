@@ -1,9 +1,20 @@
-import { spawn, execFileSync } from "node:child_process";
+import {
+  execFileSync,
+  spawn,
+  type ChildProcessByStdio,
+} from "node:child_process";
 import { createServer } from "node:net";
 import { once } from "node:events";
+import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import { RabbitMQContainer } from "@testcontainers/rabbitmq";
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from "@testcontainers/postgresql";
+import {
+  RabbitMQContainer,
+  type StartedRabbitMQContainer,
+} from "@testcontainers/rabbitmq";
 import { test, expect, vi } from "vitest";
 
 // Distinctive credentials, so any appearance in the output is a leak, not a coincidence.
@@ -13,16 +24,28 @@ const OTLP_PASSWORD = "otlp-pw-c19e5f07";
 const SECRETS = [DB_PASSWORD, MQ_PASSWORD, OTLP_PASSWORD];
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-async function freePort() {
+async function freePort(): Promise<number> {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
-  const { port } = listener.address();
-  await new Promise((resolve) => listener.close(resolve));
-  return port;
+  const address = listener.address();
+  if (address === null || typeof address === "string")
+    throw new Error("expected a TCP listener address");
+  await new Promise<void>((resolve) => {
+    listener.close(() => {
+      resolve();
+    });
+  });
+  return address.port;
+}
+
+interface StartedService {
+  child: ChildProcessByStdio<null, Readable, Readable>;
+  output: { text: string };
+  exited: Promise<[code: number | null, signal: NodeJS.Signals | null]>;
 }
 
 // The production entrypoint (the image runs node dist/main.js), with all output captured.
-function startService(env) {
+function startService(env: Record<string, string>): StartedService {
   const child = spawn(process.execPath, ["dist/main.js"], {
     cwd: root,
     env: { PATH: process.env.PATH, ...env },
@@ -31,26 +54,34 @@ function startService(env) {
   const output = { text: "" };
   for (const stream of [child.stdout, child.stderr]) {
     stream.setEncoding("utf8");
-    stream.on("data", (chunk) => {
+    stream.on("data", (chunk: string) => {
       output.text += chunk;
     });
   }
   // "close" fires only after the process exited and both pipes drained.
-  const exited = once(child, "close");
+  const exited = new Promise<[number | null, NodeJS.Signals | null]>(
+    (resolve) => {
+      child.once("close", (code, signal) => {
+        resolve([code, signal]);
+      });
+    },
+  );
   return { child, output, exited };
 }
 
 // Bounds a wait for a child to finish; the timer starts when the wait does.
-async function waitForClose(started, ms = 60_000) {
-  let timer;
+async function waitForClose(
+  started: StartedService,
+  ms = 60_000,
+): Promise<[number | null, NodeJS.Signals | null]> {
+  let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       started.exited,
-      new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("service did not exit in time")),
-          ms,
-        );
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("service did not exit in time"));
+        }, ms);
       }),
     ]);
   } finally {
@@ -58,7 +89,7 @@ async function waitForClose(started, ms = 60_000) {
   }
 }
 
-function expectNoSecrets(text) {
+function expectNoSecrets(text: string): void {
   for (const secret of SECRETS) expect(text).not.toContain(secret);
   expect(text).not.toMatch(/[a-z]+:\/\/[^\s/]+:[^\s@]+@/i);
 }
@@ -75,11 +106,11 @@ test("service logs never contain credentials from its configuration", async () =
     ],
     { cwd: root },
   );
-  let postgres;
-  let rabbit;
-  let service;
-  let failing;
-  const captured = [];
+  let postgres: StartedPostgreSqlContainer | undefined;
+  let rabbit: StartedRabbitMQContainer | undefined;
+  let service: StartedService | undefined;
+  let failing: StartedService | undefined;
+  const captured: string[] = [];
   try {
     postgres = await new PostgreSqlContainer("postgres:17.2-alpine")
       .withUsername("logcheck")
@@ -111,11 +142,14 @@ test("service logs never contain credentials from its configuration", async () =
       SERVICE_IDENTITY: "logcheck",
       SERVICE_DATABASE_URL: postgres.getConnectionUri(),
       SERVICE_RABBITMQ_URL: amqp.toString(),
-      SERVICE_RABBITMQ_MANAGEMENT_URL: `http://logcheck:${MQ_PASSWORD}@${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`,
+      SERVICE_RABBITMQ_MANAGEMENT_URL: `http://logcheck:${MQ_PASSWORD}@${rabbit.getHost()}:${String(rabbit.getMappedPort(15672))}`,
       // Nothing listens here, so trace and metric exports fail too.
-      SERVICE_OTLP_ENDPOINT: `http://otlp:${OTLP_PASSWORD}@127.0.0.1:${await freePort()}`,
+      SERVICE_OTLP_ENDPOINT: `http://otlp:${OTLP_PASSWORD}@127.0.0.1:${String(await freePort())}`,
     };
-    for (const name of ["SERVICE_DATABASE_URL", "SERVICE_RABBITMQ_URL"]) {
+    for (const name of [
+      "SERVICE_DATABASE_URL",
+      "SERVICE_RABBITMQ_URL",
+    ] as const) {
       expect(SECRETS.some((secret) => env[name].includes(secret))).toBe(true);
     }
 
@@ -123,15 +157,19 @@ test("service logs never contain credentials from its configuration", async () =
     service = startService(env);
     await vi.waitFor(
       async () => {
-        const response = await fetch(`http://127.0.0.1:${port}/health/ready`);
+        const response = await fetch(
+          `http://127.0.0.1:${String(port)}/health/ready`,
+        );
         expect(response.status).toBe(200);
       },
       { timeout: 60_000, interval: 250 },
     );
-    expect((await fetch(`http://127.0.0.1:${port}/health/live`)).status).toBe(
-      200,
-    );
-    expect((await fetch(`http://127.0.0.1:${port}/missing`)).status).toBe(404);
+    expect(
+      (await fetch(`http://127.0.0.1:${String(port)}/health/live`)).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`http://127.0.0.1:${String(port)}/missing`)).status,
+    ).toBe(404);
     service.child.kill("SIGTERM");
     await waitForClose(service);
     captured.push(service.output.text);
@@ -152,7 +190,7 @@ test("service logs never contain credentials from its configuration", async () =
     expect(failing.output.text).toContain("Service failed");
   } finally {
     for (const started of [service, failing]) {
-      if (started && started.child.exitCode === null) {
+      if (started?.child.exitCode === null) {
         started.child.kill("SIGKILL");
         await waitForClose(started, 10_000).catch(() => {});
       }

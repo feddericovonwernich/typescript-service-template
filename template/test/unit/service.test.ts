@@ -44,6 +44,7 @@ test("validates service configuration without disclosing values", () => {
     assert.throws(
       () => loadConfig({ ...env, SERVICE_PORT: value }),
       (error) =>
+        error instanceof Error &&
         error.message === "SERVICE_PORT must be an integer between 1 and 65535",
     );
   }
@@ -56,7 +57,7 @@ test("validates service configuration without disclosing values", () => {
     assert.throws(() => loadConfig({ ...env, [name]: "" }), /required/);
     assert.throws(
       () => loadConfig({ ...env, [name]: "not-a-url-secret" }),
-      (error) => !error.message.includes("secret"),
+      (error) => error instanceof Error && !error.message.includes("secret"),
     );
   }
   assert.throws(
@@ -88,16 +89,17 @@ test("liveness responds over HTTP", async () => {
   try {
     await app.listen({ host: "127.0.0.1", port: 0 });
     const address = app.server.address();
+    assert.ok(typeof address === "object" && address !== null);
     assert.equal(address.address, "127.0.0.1");
     const response = await fetch(
-      `http://127.0.0.1:${address.port}/health/live`,
+      `http://127.0.0.1:${String(address.port)}/health/live`,
     );
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: "ok" });
     const openapi = app.swagger();
-    assert.ok(openapi.paths["/health/live"].get.responses["200"]);
-    assert.ok(openapi.paths["/health/ready"].get.responses["503"]);
-    const readyUrl = `http://127.0.0.1:${address.port}/health/ready`;
+    assert.ok(openapi.paths?.["/health/live"]?.get?.responses["200"]);
+    assert.ok(openapi.paths["/health/ready"]?.get?.responses["503"]);
+    const readyUrl = `http://127.0.0.1:${String(address.port)}/health/ready`;
     assert.equal((await fetch(readyUrl)).status, 200);
     ready = false;
     const unavailable = await fetch(readyUrl);

@@ -1,14 +1,38 @@
-import { metrics, trace } from "@opentelemetry/api";
+import {
+  metrics,
+  trace,
+  type MeterProvider,
+  type TracerProvider,
+} from "@opentelemetry/api";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { createApp } from "../../src/app.ts";
 
-const spans = [];
-const counts = [];
+// A span as the fake tracer records it.
+interface RecordedSpan {
+  tracer: string;
+  name: string;
+  attributes: Record<string, unknown>;
+  ended: number;
+  setAttribute: (key: string, value: unknown) => RecordedSpan;
+  end: () => void;
+}
+// One add call on a fake counter.
+interface RecordedCount {
+  meter: string;
+  counter: string;
+  value: number;
+  attributes: unknown;
+}
+
+const spans: RecordedSpan[] = [];
+const counts: RecordedCount[] = [];
 beforeAll(() => {
-  trace.setGlobalTracerProvider({
-    getTracer: (tracer) => ({
-      startSpan(name) {
-        const span = {
+  // createApp only starts, annotates and ends spans and adds to counters, so
+  // the fake providers implement just that and are cast to the full API types.
+  const tracerProvider = {
+    getTracer: (tracer: string) => ({
+      startSpan(name: string) {
+        const span: RecordedSpan = {
           tracer,
           name,
           attributes: {},
@@ -25,21 +49,23 @@ beforeAll(() => {
         return span;
       },
     }),
-  });
-  metrics.setGlobalMeterProvider({
-    getMeter: (meter) => ({
-      createCounter: (counter) => ({
-        add: (value, attributes) =>
+  };
+  trace.setGlobalTracerProvider(tracerProvider as unknown as TracerProvider);
+  const meterProvider = {
+    getMeter: (meter: string) => ({
+      createCounter: (counter: string) => ({
+        add: (value: number, attributes: unknown) =>
           counts.push({ meter, counter, value, attributes }),
       }),
     }),
-  });
+  };
+  metrics.setGlobalMeterProvider(meterProvider as unknown as MeterProvider);
 });
 beforeEach(() => {
   spans.length = 0;
   counts.length = 0;
 });
-const summary = (span) => ({
+const summary = (span: RecordedSpan) => ({
   tracer: span.tracer,
   name: span.name,
   attributes: span.attributes,
@@ -73,12 +99,14 @@ test("each request gets one span and one counted response", async () => {
     await app.close();
   }
   expect(spans.map(summary)).toEqual(
-    [
-      ["GET", 200],
-      ["GET", 200],
-      ["GET", 503],
-      ["POST", 404],
-    ].map(([method, status]) => ({
+    (
+      [
+        ["GET", 200],
+        ["GET", 200],
+        ["GET", 503],
+        ["POST", 404],
+      ] satisfies [string, number][]
+    ).map(([method, status]) => ({
       tracer: "service-http",
       name: `${method} request`,
       attributes: { "http.response.status_code": status },
@@ -101,10 +129,13 @@ test("the OpenAPI document describes both health endpoints", async () => {
     await app.ready();
     const document = app.swagger();
     expect(document.info).toEqual({ title: "Service API", version: "1.0.0" });
-    const schema = (path, status) =>
-      document.paths[path].get.responses[status].content["application/json"]
-        .schema;
-    const status = (value) => ({
+    const schema = (path: string, status: string) => {
+      const response = document.paths?.[path]?.get?.responses[status];
+      return response && "content" in response
+        ? response.content["application/json"]?.schema
+        : undefined;
+    };
+    const status = (value: string) => ({
       type: "object",
       required: ["status"],
       // @fastify/swagger writes the route's const as a one-value enum.
@@ -113,7 +144,7 @@ test("the OpenAPI document describes both health endpoints", async () => {
     expect(schema("/health/live", "200")).toEqual(status("ok"));
     expect(schema("/health/ready", "200")).toEqual(status("ok"));
     expect(schema("/health/ready", "503")).toEqual(status("not_ready"));
-    expect(Object.keys(document.paths).sort()).toEqual([
+    expect(Object.keys(document.paths ?? {}).sort()).toEqual([
       "/health/live",
       "/health/ready",
     ]);

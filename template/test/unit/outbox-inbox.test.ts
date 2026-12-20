@@ -1,28 +1,43 @@
-import { expect, test, vi } from "vitest";
+import type { Pool, PoolClient } from "pg";
+import { assert, expect, test, vi } from "vitest";
 import {
   dispatchOne,
   enqueue,
   inInboxTransaction,
 } from "../../src/adapters/outbound/postgres/messaging.ts";
+import type { EventMessage } from "../../src/application/messaging/contract.ts";
 import { HandlerFailure } from "../../src/application/messaging/ports.ts";
-import { sql } from "../contracts/postgres.mjs";
+import { sql } from "../contracts/postgres.ts";
 
 const payload = Buffer.from("event bytes");
-const event = { id: "m-1", type: "order.created", payload };
+const event: EventMessage = { id: "m-1", type: "order.created", payload };
 const select = sql.nextUnsent;
 const claim = sql.claimInbox;
 
 // answer(text) gives each query's result; throwing from it fails that query.
-function database(answer = () => ({ rows: [], rowCount: 0 })) {
-  const log = [];
+interface Answer {
+  rows?: unknown[];
+  rowCount?: number;
+}
+type Publish = (event: EventMessage) => Promise<void>;
+type Handler = (client: PoolClient, event: EventMessage) => Promise<void>;
+
+function database(
+  answer: (text: string) => Answer = () => ({ rows: [], rowCount: 0 }),
+) {
+  const log: unknown[][] = [];
+  // The adapters only query, release and connect, with text and params.
   const client = {
-    query: vi.fn(async (text, params) => {
+    query: vi.fn(async (text: string, params?: unknown[]) => {
       log.push(params === undefined ? [text] : [text, params]);
       return answer(text);
     }),
-    release: vi.fn(() => log.push(["release"])),
-  };
-  return { log, client, pool: { connect: vi.fn(async () => client) } };
+    release: vi.fn(() => {
+      log.push(["release"]);
+    }),
+  } as unknown as PoolClient;
+  const pool = { connect: vi.fn(async () => client) } as unknown as Pool;
+  return { log, client, pool };
 }
 
 test("enqueue writes a validated event to the outbox", async () => {
@@ -37,7 +52,7 @@ test("enqueue writes a validated event to the outbox", async () => {
 
 test("dispatch commits and reports when the outbox is empty", async () => {
   const { log, pool } = database();
-  const publish = vi.fn();
+  const publish = vi.fn<Publish>();
   await expect(dispatchOne(pool, publish)).resolves.toBe(false);
   expect(publish).not.toHaveBeenCalled();
   expect(log).toEqual([["BEGIN"], [select], ["COMMIT"], ["release"]]);
@@ -52,7 +67,9 @@ test("dispatch publishes the oldest unsent row and marks it sent", async () => {
         }
       : { rows: [], rowCount: 1 },
   );
-  const publish = vi.fn(async (published) => log.push(["publish", published]));
+  const publish = vi.fn<Publish>(async (published) => {
+    log.push(["publish", published]);
+  });
   await expect(dispatchOne(pool, publish)).resolves.toBe(true);
   expect(log).toEqual([
     ["BEGIN"],
@@ -84,7 +101,7 @@ test("the inbox runs the handler once per event ID in one transaction", async ()
     rows: [],
     rowCount: text === claim ? 1 : 0,
   }));
-  const handler = vi.fn(async (handlerClient, received) => {
+  const handler = vi.fn<Handler>(async (handlerClient, received) => {
     expect(handlerClient).toBe(client);
     log.push(["handle", received]);
   });
@@ -100,7 +117,7 @@ test("the inbox runs the handler once per event ID in one transaction", async ()
 
 test("an already-claimed event commits without running the handler", async () => {
   const { log, pool } = database(() => ({ rows: [], rowCount: 0 }));
-  const handler = vi.fn();
+  const handler = vi.fn<Handler>();
   await inInboxTransaction(pool, event, handler);
   expect(handler).not.toHaveBeenCalled();
   expect(log).toEqual([["BEGIN"], [claim, ["m-1"]], ["COMMIT"], ["release"]]);
@@ -111,8 +128,9 @@ test("a handler error becomes a HandlerFailure and rolls back", async () => {
   const cause = new Error("domain rule");
   const failure = await inInboxTransaction(pool, event, async () => {
     throw cause;
-  }).catch((error) => error);
+  }).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(HandlerFailure);
+  assert(failure instanceof HandlerFailure);
   expect(failure.message).toBe("Message handler failed");
   expect(failure.cause).toBe(cause);
   expect(log).toEqual([["BEGIN"], [claim, ["m-1"]], ["ROLLBACK"], ["release"]]);
@@ -124,6 +142,8 @@ test("a database error in the inbox is not a handler failure", async () => {
     if (text === claim) throw error;
     return {};
   });
-  await expect(inInboxTransaction(pool, event, vi.fn())).rejects.toBe(error);
+  await expect(inInboxTransaction(pool, event, vi.fn<Handler>())).rejects.toBe(
+    error,
+  );
   expect(log).toEqual([["BEGIN"], [claim, ["m-1"]], ["ROLLBACK"], ["release"]]);
 });

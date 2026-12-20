@@ -1,43 +1,69 @@
-import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { sql } from "../contracts/postgres.mjs";
-import { FakeChannel } from "../support/fake-channel.mjs";
+import type { EventEmitter } from "node:events";
+import type { RunnerOption } from "node-pg-migrate";
+import type { PoolClient, PoolConfig } from "pg";
+import { afterEach, assert, beforeEach, expect, test, vi } from "vitest";
+import type { EventMessage } from "../../src/application/messaging/contract.ts";
+import type { Config } from "../../src/config.ts";
+import type { ConsumerConfig } from "../../src/startup.ts";
+import { sql } from "../contracts/postgres.ts";
+import { binding } from "../contracts/rabbitmq-management.ts";
+import type { FakeChannel, LogEntry } from "../support/fake-channel.ts";
 import {
-  binding,
-  connection as visibleConnection,
-  paths,
-  retryQueue,
-  streamQueueFlag,
-} from "../contracts/rabbitmq-management.mjs";
+  createStartupState,
+  stubManagementApi,
+  type ConnectOptions,
+  type FakeConnection,
+  type StartupState,
+} from "../support/startup-fakes.ts";
 
 // startup.ts wires real clients together; these fakes stand in for RabbitMQ,
 // Postgres, the migration runner and the HTTP app so the wiring runs in-process.
-const state = vi.hoisted(() => ({}));
+// The mocked modules read the running test's fakes through this holder.
+const fakes = vi.hoisted(() => {
+  let current: StartupState | undefined;
+  return {
+    set(next: StartupState) {
+      current = next;
+    },
+    get state(): StartupState {
+      if (!current) throw new Error("startup fakes are not installed");
+      return current;
+    },
+  };
+});
 vi.mock("amqplib", () => ({
-  connect: vi.fn((...args) => state.connect(...args)),
+  connect: vi.fn((url: string, options: ConnectOptions) =>
+    fakes.state.connect(url, options),
+  ),
 }));
 vi.mock("node-pg-migrate", () => ({
-  runner: vi.fn(async (options) => state.log.push(["migrate", options])),
+  runner: vi.fn(async (options: RunnerOption) => {
+    fakes.state.log.push(["migrate", options]);
+  }),
 }));
 vi.mock("pg", () => {
-  const Pool = vi.fn(function Pool(options) {
-    state.log.push(["pool", options]);
-    return state.pool;
+  const Pool = vi.fn(function Pool(options: PoolConfig) {
+    fakes.state.log.push(["pool", options]);
+    return fakes.state.pool;
   });
   return { default: { Pool }, Pool };
 });
 vi.mock("../../src/app.ts", () => ({
-  createApp: vi.fn((readiness) => {
-    state.readiness = readiness;
+  createApp: vi.fn((readiness: () => Promise<void>) => {
+    fakes.state.readiness = readiness;
     return {
-      listen: vi.fn(async (options) => state.log.push(["listen", options])),
-      close: vi.fn(async () => state.log.push(["app.close"])),
+      listen: vi.fn(async (options: { host: string; port: number }) => {
+        fakes.state.log.push(["listen", options]);
+      }),
+      close: vi.fn(async () => {
+        fakes.state.log.push(["app.close"]);
+      }),
     };
   }),
 }));
 const { redriveDeadLetters, runService } = await import("../../src/startup.ts");
 
-const config = {
+const config: Config = {
   host: "127.0.0.1",
   port: 8080,
   identity: "orders-api",
@@ -50,73 +76,37 @@ const config = {
 };
 const primary = "service.orders-api.messages";
 
-let channel;
-let connection;
+let state: StartupState;
+let channel: FakeChannel;
+let connection: FakeConnection;
 beforeEach(() => {
-  const log = [];
-  state.log = log;
-  channel = new FakeChannel(log);
-  connection = new EventEmitter();
-  connection.createConfirmChannel = vi.fn(async () => channel);
-  connection.close = vi.fn(async () => {
-    log.push(["connection.close"]);
-    connection.emit("close");
-  });
-  state.connect = async (url, options) => {
-    log.push(["connect", url]);
-    state.connectionName = options.clientProperties.connection_name;
-    return connection;
-  };
-  state.outbox = [];
-  state.bindings = [binding("order.created")];
-  const client = {
-    query: vi.fn(async (text) => {
-      if (text === sql.nextUnsent) {
-        const row = state.outbox.shift();
-        return { rows: row ? [row] : [] };
-      }
-      return { rows: [], rowCount: 1 };
-    }),
-    release: vi.fn(),
-  };
-  state.pool = {
-    query: vi.fn(async (text) => log.push(["pool.query", text])),
-    connect: vi.fn(async () => client),
-    end: vi.fn(async () => log.push(["pool.end"])),
-  };
-  const routes = {
-    [paths.connections]: () => [visibleConnection(state.connectionName)],
-    [paths.featureFlags]: () => [streamQueueFlag],
-    [paths.queue("/", `${primary}.retry`)]: () => retryQueue(primary),
-    [paths.bindings("/", primary)]: () => state.bindings,
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      Response.json(routes[new URL(String(url)).pathname]()),
-    ),
-  );
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  state = createStartupState();
+  fakes.set(state);
+  ({ channel, connection } = state);
+  stubManagementApi(state, primary);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 // A test that fails mid-run must not leave its service running into later
 // tests (or later mutants, under Stryker): stop it and wait briefly.
-const services = [];
-const within = (promise, ms = 2000) => {
-  let timer;
-  const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`still pending after ${ms} ms`)),
-      ms,
-    );
+const services: { stop: AbortController; running: Promise<void> }[] = [];
+const within = <T>(promise: Promise<T>, ms = 2000): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`still pending after ${String(ms)} ms`));
+    }, ms);
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, timeout]).finally(() => {
+    clearTimeout(timer);
+  });
 };
 afterEach(async () => {
-  const stuck = [];
+  const stuck: Error[] = [];
   for (const service of services.splice(0)) {
     service.stop.abort();
-    await within(service.running).catch((error) => {
-      if (error.message.startsWith("still pending")) stuck.push(error);
+    await within(service.running).catch((error: unknown) => {
+      if (error instanceof Error && error.message.startsWith("still pending"))
+        stuck.push(error);
     });
   }
   vi.unstubAllGlobals();
@@ -124,8 +114,8 @@ afterEach(async () => {
   // Fail the test that left a service running, not whichever test runs next.
   if (stuck.length) throw new Error("a service did not stop when aborted");
 });
-const names = (entries) => entries.map((entry) => entry[0]);
-const deadLetter = (id) => ({
+const names = (entries: LogEntry[]) => entries.map((entry) => entry[0]);
+const deadLetter = (id: string) => ({
   content: Buffer.from(id),
   fields: {},
   properties: {
@@ -167,7 +157,7 @@ test("broker errors are logged without details", async () => {
   await redriveDeadLetters(config);
   connection.emit("error", new Error("secret"));
   channel.emit("error", new Error("secret"));
-  expect(console.error.mock.calls).toEqual([
+  expect(vi.mocked(console.error).mock.calls).toEqual([
     ["RabbitMQ connection error"],
     ["RabbitMQ channel error"],
   ]);
@@ -178,8 +168,11 @@ test("every resource is closed even when closing one fails", async () => {
   const second = new Error("connection close failed");
   channel.close.mockRejectedValueOnce(first);
   connection.close.mockRejectedValueOnce(second);
-  const error = await redriveDeadLetters(config).catch((caught) => caught);
+  const error = await redriveDeadLetters(config).catch(
+    (caught: unknown) => caught,
+  );
   expect(error).toBeInstanceOf(AggregateError);
+  assert(error instanceof AggregateError);
   expect(error.message).toBe("Resource shutdown failed");
   expect(error.errors).toEqual([first, second]);
 });
@@ -191,12 +184,14 @@ test("an already stopped service does nothing", async () => {
   expect(state.log).toEqual([]);
 });
 
-async function started(consumer) {
+async function started<UnitOfWork>(consumer?: ConsumerConfig<UnitOfWork>) {
   const stop = new AbortController();
   const running = runService(config, stop.signal, consumer);
   running.catch(() => {});
   services.push({ stop, running });
-  await vi.waitFor(() => expect(names(state.log)).toContain("listen"));
+  await vi.waitFor(() => {
+    expect(names(state.log)).toContain("listen");
+  });
   return { stop, running };
 }
 
@@ -208,10 +203,11 @@ test("migrates, serves, dispatches the outbox and shuts down in order", async ()
   });
   const { stop, running } = await started();
   const [migrate, pool] = state.log;
-  expect(migrate[0]).toBe("migrate");
-  expect(migrate[1]).toEqual({
+  const migrationsDir: unknown = expect.stringMatching(/\/migrations$/);
+  expect(migrate?.[0]).toBe("migrate");
+  expect(migrate?.[1]).toEqual({
     databaseUrl: config.databaseUrl,
-    dir: expect.stringMatching(/\/migrations$/),
+    dir: migrationsDir,
     direction: "up",
     migrationsTable: "service_migrations",
     advisoryLockMode: "wait",
@@ -222,14 +218,14 @@ test("migrates, serves, dispatches the outbox and shuts down in order", async ()
     "listen",
     { host: "127.0.0.1", port: 8080 },
   ]);
-  await vi.waitFor(() =>
+  await vi.waitFor(() => {
     expect(state.log).toContainEqual([
       "publish",
       "service.events",
       "order.created",
       "bytes",
-    ]),
-  );
+    ]);
+  });
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(state.pool.connect.mock.calls.length).toBeLessThanOrEqual(2);
   state.log.length = 0;
@@ -258,12 +254,13 @@ test("readiness checks the database and the primary queue", async () => {
 });
 
 test("broker failures stop the service", async () => {
-  for (const [emitter, event, message] of [
+  const failures: [() => EventEmitter, string, string][] = [
     [() => connection, "error", "RabbitMQ connection failed"],
     [() => connection, "close", "RabbitMQ connection closed"],
     [() => channel, "error", "RabbitMQ channel failed"],
     [() => channel, "close", "RabbitMQ channel closed"],
-  ]) {
+  ];
+  for (const [emitter, event, message] of failures) {
     const { running } = await started();
     emitter().emit(event, new Error("secret"));
     await expect(within(running)).rejects.toThrow(message);
@@ -292,10 +289,13 @@ test("an unroutable event waits in the outbox while the service keeps running", 
   state.outbox.push(row, row); // the first attempt rolls back
   channel.returnNext = true;
   const { stop, running } = await started();
-  await vi.waitFor(() => expect(channel.publish).toHaveBeenCalledTimes(2), {
-    timeout: 3000,
-  });
-  expect(console.error.mock.calls[0][0]).toMatch(
+  await vi.waitFor(
+    () => {
+      expect(channel.publish).toHaveBeenCalledTimes(2);
+    },
+    { timeout: 3000 },
+  );
+  expect(vi.mocked(console.error).mock.calls[0]?.[0]).toMatch(
     /^Outbox event m-1 is waiting: .*"new\.type"/,
   );
   stop.abort();
@@ -303,28 +303,34 @@ test("an unroutable event waits in the outbox while the service keeps running", 
 });
 
 test("consumes through the inbox with the bound unit of work", async () => {
-  const handled = [];
-  const consumer = {
+  const handled: [string, string][] = [];
+  const consumer: ConsumerConfig<{ client: PoolClient }> = {
     bindUnitOfWork: (client) => ({ client }),
     handler: {
-      handle: vi.fn(async (event, unitOfWork) => {
-        handled.push([event.id, typeof unitOfWork.client.query]);
-        if (event.id !== "ok") throw new Error("domain");
-      }),
+      handle: vi.fn(
+        async (event: EventMessage, unitOfWork: { client: PoolClient }) => {
+          handled.push([event.id, typeof unitOfWork.client.query]);
+          if (event.id !== "ok") throw new Error("domain");
+        },
+      ),
     },
   };
   const { stop, running } = await started(consumer);
   expect(channel.prefetch).toHaveBeenCalledWith(1);
-  expect(channel.consume.mock.calls[0][0]).toBe(primary);
-  const message = (id, headers = {}) => ({
+  expect(channel.consume.mock.calls[0]?.[0]).toBe(primary);
+  const message = (id: string, headers: Record<string, unknown> = {}) => ({
     content: Buffer.from("bytes"),
     fields: {},
     properties: { messageId: id, type: "order.created", headers },
   });
   channel.deliver(message("ok"));
-  await vi.waitFor(() => expect(channel.ack).toHaveBeenCalledOnce());
+  await vi.waitFor(() => {
+    expect(channel.ack).toHaveBeenCalledOnce();
+  });
   channel.deliver(message("fail"));
-  await vi.waitFor(() => expect(channel.ack).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => {
+    expect(channel.ack).toHaveBeenCalledTimes(2);
+  });
   expect(handled).toEqual([
     ["ok", "function"],
     ["fail", "function"],
@@ -339,7 +345,9 @@ test("consumes through the inbox with the bound unit of work", async () => {
     "bytes",
   ]);
   channel.deliver(message("last", { "x-service-retry-count": 3 }));
-  await vi.waitFor(() => expect(channel.ack).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => {
+    expect(channel.ack).toHaveBeenCalledTimes(3);
+  });
   expect(state.log).toContainEqual(["publish", "", `${primary}.dead`, "bytes"]);
   expect(handled.at(-1)).toEqual(["last", "function"]);
   stop.abort();
@@ -347,9 +355,9 @@ test("consumes through the inbox with the bound unit of work", async () => {
 });
 
 test("a cancelled consumer stops the service", async () => {
-  const consumer = {
+  const consumer: ConsumerConfig<object> = {
     bindUnitOfWork: () => ({}),
-    handler: { handle: async () => {} },
+    handler: { handle: async () => undefined },
   };
   const { running } = await started(consumer);
   expect(channel.consume).toHaveBeenCalledOnce();
@@ -359,7 +367,10 @@ test("a cancelled consumer stops the service", async () => {
 
 test("an unroutable dead-letter publish stops the service and names the queue", async () => {
   const fail = async () => Promise.reject(new Error("domain"));
-  const consumer = { bindUnitOfWork: () => ({}), handler: { handle: fail } };
+  const consumer: ConsumerConfig<object> = {
+    bindUnitOfWork: () => ({}),
+    handler: { handle: fail },
+  };
   const { running } = await started(consumer);
   channel.returnNext = true;
   // The consumer closes the channel too, so closing it again fails.

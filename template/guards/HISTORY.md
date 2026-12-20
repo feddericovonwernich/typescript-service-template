@@ -50,6 +50,7 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Changed:** local-mutation-unit-tests, 2026-12-19, `test/` now allows a `unit/` folder (holding only test files) for the fast tests that mutation testing runs, so container tests never run once per mutant (#14, ADR-009).
 - **Changed:** local-fake-contract-parity, 2026-12-19, `test/` now allows a `contracts/` folder (holding only modules) for what the fakes assume about PostgreSQL and RabbitMQ, which container tests check against the real services (`fake-contracts-verified`, ADR-010).
 - **Changed:** local-contract-mutation, 2026-12-19, the root now allows `stryker.contracts.config.mjs`, the mutation-testing configuration for `test/contracts/` that the `contract-mutation` job runs against the container tests (#33, ADR-011).
+- **Changed:** #51, 2026-12-20, the root now allows `tsconfig.test.json`, which type-checks the tests with the service code; `tsconfig.json` stays the build configuration the central gate uses (#45, ADR-014).
 
 ### agent-skills-discoverable
 - **Scope:** repo
@@ -120,7 +121,15 @@ The `guard-history` and `guard-config` rules enforce these.
 - **Prevents:** registering an HTTP route on the app in the composition root (`src/startup.ts`, `src/main.ts`), as in `app.register(...)`, `app?.post(...)` or `app.post<…>(...)`. A comment naming such a call is refused too, since the match is lexical.
 - **Incident:** preventive. Review of #44 found that a route added to the app `startup.ts` builds is registered only when the service is wired, so it is missing from the OpenAPI description the quality gate generates from `createApp(readiness)`, and its breaking changes go unchecked (#42, ADR-013).
 - **Comply:** add the route's factory to `featureRoutes` in `src/adapters/inbound/http/routes.ts` and its use case to `UseCases` and `unwired` there; pass the wired use case to `createApp` from `startup.ts`.
-- **Not caught:** the app under another name (`const server = app`), bracket access (`app["get"]`), and routes added in another module that the composition root calls. `test/unit/routes-always-registered.test.mjs` catches routes that depend on wiring only inside `createApp`.
+- **Not caught:** the app under another name (`const server = app`), bracket access (`app["get"]`), and routes added in another module that the composition root calls. `test/unit/routes-always-registered.test.ts` catches routes that depend on wiring only inside `createApp`.
+
+### tests-typecheck
+- **Scope:** tests
+- **Added:** #51, 2026-12-20
+- **Prevents:** tests, or the service code they import, that do not type-check under `tsconfig.test.json`.
+- **Incident:** the tests were JavaScript, and `tsconfig.json` covers only `src/` because the central quality gate builds `dist/` from it, so no type checker read a test. Agents write most of the tests, and mutation testing trusts them (#45, ADR-014).
+- **Comply:** fix the type error the compiler names; `pnpm run typecheck` shows the same errors. Type fakes with the library's and the service's own types; a cast is for handing a partial fake to an API that takes the full type, written once where the fake is made.
+- **Not caught:** type errors in files outside `src/` and `test/`, such as the root `*.mjs` configuration files.
 
 ### fake-contracts-verified
 - **Scope:** tests

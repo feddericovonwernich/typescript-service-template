@@ -1,22 +1,47 @@
-import { metrics } from "@opentelemetry/api";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { runOutboxWorker } from "../../src/adapters/outbound/outbox-worker.ts";
+import {
+  type Attributes,
+  type MeterProvider,
+  metrics,
+} from "@opentelemetry/api";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  type MockInstance,
+  test,
+  vi,
+} from "vitest";
+import {
+  type OutboxWorkerOptions,
+  runOutboxWorker,
+} from "../../src/adapters/outbound/outbox-worker.ts";
 import { UnroutableMessage } from "../../src/adapters/outbound/rabbitmq/messaging.ts";
 
-const counts = [];
+interface Count {
+  meter: string;
+  counter: string;
+  value: number;
+  attributes: Attributes | undefined;
+}
+const counts: Count[] = [];
 beforeAll(() => {
-  metrics.setGlobalMeterProvider({
-    getMeter: (meter) => ({
-      createCounter: (counter) => ({
-        add: (value, attributes) =>
-          counts.push({ meter, counter, value, attributes }),
+  // The worker only creates counters and adds to them.
+  const provider = {
+    getMeter: (meter: string) => ({
+      createCounter: (counter: string) => ({
+        add: (value: number, attributes?: Attributes) => {
+          counts.push({ meter, counter, value, attributes });
+        },
       }),
     }),
-  });
+  } as unknown as MeterProvider;
+  metrics.setGlobalMeterProvider(provider);
 });
+let errors: MockInstance<typeof console.error>;
 beforeEach(() => {
   counts.length = 0;
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,17 +52,21 @@ const unroutable = () =>
 
 // Runs the worker over scripted dispatch results; it stops once the script
 // is used up and records every pause.
-async function run(script, options = {}) {
+async function run(
+  script: (boolean | Error)[],
+  options: OutboxWorkerOptions = {},
+) {
   const stop = new AbortController();
-  const waits = [];
+  const waits: number[] = [];
   const steps = [...script];
   const dispatchOne = vi.fn(async () => {
     const step = steps.shift();
+    if (step === undefined) throw new Error("The script is used up");
     if (!steps.length) stop.abort();
     if (step instanceof Error) throw step;
     return step;
   });
-  const sleep = vi.fn(async (ms, signal) => {
+  const sleep = vi.fn(async (ms: number, signal: AbortSignal) => {
     expect(signal).toBe(stop.signal);
     waits.push(ms);
   });
@@ -57,7 +86,7 @@ test("an unroutable event waits with a doubling, capped delay and the worker kee
     { idleDelayMs: 100, maxBackoffMs: 3000 },
   );
   expect(waits).toEqual([100, 200, 400, 800, 1600, 3000, 3000, 100, 100]);
-  expect(console.error).toHaveBeenCalledTimes(8);
+  expect(errors).toHaveBeenCalledTimes(8);
   expect(counts).toHaveLength(8);
   expect(counts[0]).toEqual({
     meter: "service-outbox",
@@ -65,7 +94,7 @@ test("an unroutable event waits with a doubling, capped delay and the worker kee
     value: 1,
     attributes: { "messaging.rabbitmq.routing_key": "orders.order-placed" },
   });
-  expect(console.error).toHaveBeenNthCalledWith(
+  expect(errors).toHaveBeenNthCalledWith(
     2,
     'Outbox event m-1 is waiting: RabbitMQ returned an unroutable message: no queue is bound to routing key "orders.order-placed" on exchange "service.events". It stays in the outbox and is retried in 200 ms.',
   );
@@ -73,7 +102,7 @@ test("an unroutable event waits with a doubling, capped delay and the worker kee
 
 test("an event without an ID is still reported", async () => {
   await run([new UnroutableMessage("service.events", "a.b", undefined), true]);
-  expect(console.error.mock.calls[0][0]).toMatch(/^Outbox event \(no ID\) /);
+  expect(errors.mock.calls[0]?.[0]).toMatch(/^Outbox event \(no ID\) /);
 });
 
 test("any other failure stops the worker", async () => {
@@ -88,7 +117,7 @@ test("any other failure stops the worker", async () => {
       { sleep: vi.fn() },
     ),
   ).rejects.toBe(error);
-  expect(console.error).not.toHaveBeenCalled();
+  expect(errors).not.toHaveBeenCalled();
 });
 
 test("the default pause ends early when the worker is stopped", async () => {
@@ -97,7 +126,9 @@ test("the default pause ends early when the worker is stopped", async () => {
   const worker = runOutboxWorker(async () => false, stop.signal, {
     idleDelayMs: 60_000,
   });
-  setTimeout(() => stop.abort(), 20);
+  setTimeout(() => {
+    stop.abort();
+  }, 20);
   await worker;
   expect(Date.now() - started).toBeLessThan(5000);
 });
@@ -105,7 +136,7 @@ test("the default pause ends early when the worker is stopped", async () => {
 test("a stopped worker does not dispatch", async () => {
   const stop = new AbortController();
   stop.abort();
-  const dispatchOne = vi.fn();
+  const dispatchOne = vi.fn<() => Promise<boolean>>();
   await runOutboxWorker(dispatchOne, stop.signal);
   expect(dispatchOne).not.toHaveBeenCalled();
 });

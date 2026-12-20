@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
-import { expect, test, vi } from "vitest";
+import type { ConfirmChannel, Options } from "amqplib";
+import { expect, type Mock, test, vi } from "vitest";
 import {
   declareTopology,
   publishConfirmed,
@@ -12,22 +13,55 @@ const properties = {
   messageId: "m-1",
   type: "order.created",
   headers: { a: 1 },
+} satisfies Options.Publish;
+
+type PublishCallback = (error: Error | null) => void;
+interface Published {
+  exchange: string;
+  routingKey: string;
+  body: Buffer;
+  options: Options.Publish | undefined;
+}
+type Publish = (
+  exchange: string,
+  routingKey: string,
+  body: Buffer,
+  options: Options.Publish | undefined,
+  callback: PublishCallback,
+) => boolean;
+type Confirm = (
+  channel: EventEmitter,
+  published: Published,
+  callback: PublishCallback,
+) => void;
+type FakeConfirmChannel = Omit<ConfirmChannel, "publish"> & {
+  publish: Mock<Publish>;
 };
 
 // confirm(channel, published, callback) decides what the broker does with a publish.
 function confirmChannel(
-  confirm = (_channel, _published, callback) => callback(null),
-) {
-  const channel = new EventEmitter();
-  channel.publish = vi.fn((exchange, routingKey, body, options, callback) => {
-    queueMicrotask(() =>
-      confirm(channel, { exchange, routingKey, body, options }, callback),
-    );
-    return true;
-  });
-  return channel;
+  confirm: Confirm = (_channel, _published, callback) => {
+    callback(null);
+  },
+): FakeConfirmChannel {
+  const emitter = new EventEmitter();
+  const publish = vi.fn<Publish>(
+    (exchange, routingKey, body, options, callback) => {
+      queueMicrotask(() => {
+        confirm(emitter, { exchange, routingKey, body, options }, callback);
+      });
+      return true;
+    },
+  );
+  // Only the events and publish that publishConfirmed uses are faked.
+  return Object.assign(emitter, { publish }) as unknown as FakeConfirmChannel;
 }
-const returned = (overrides = {}) => ({
+interface ReturnedOverrides {
+  fields?: { exchange?: string; routingKey?: string };
+  properties?: { messageId?: string; type?: string };
+  content?: Buffer;
+}
+const returned = (overrides: ReturnedOverrides = {}) => ({
   fields: {
     exchange: "service.events",
     routingKey: "order.created",
@@ -49,7 +83,7 @@ test("publishes persistent, mandatory messages and waits for the confirm", async
     mandatory: false,
   });
   expect(channel.publish).toHaveBeenCalledOnce();
-  expect(channel.publish.mock.calls[0].slice(0, 4)).toEqual([
+  expect(channel.publish.mock.calls[0]?.slice(0, 4)).toEqual([
     "service.events",
     "order.created",
     content,
@@ -60,9 +94,9 @@ test("publishes persistent, mandatory messages and waits for the confirm", async
 
 test("a negative confirm rejects the publish", async () => {
   const error = new Error("nacked");
-  const channel = confirmChannel((_channel, _published, callback) =>
-    callback(error),
-  );
+  const channel = confirmChannel((_channel, _published, callback) => {
+    callback(error);
+  });
   await expect(
     publishConfirmed(
       channel,
@@ -86,7 +120,7 @@ test("an unroutable publish is refused even when confirmed", async () => {
     "order.created",
     content,
     properties,
-  ).catch((caught) => caught);
+  ).catch((caught: unknown) => caught);
   expect(error).toBeInstanceOf(UnroutableMessage);
   expect(error).toMatchObject({
     name: "UnroutableMessage",
@@ -123,13 +157,15 @@ test("returns of other messages do not fail the publish", async () => {
       broker.emit("return", other);
       callback(null);
     });
-    await publishConfirmed(
-      channel,
-      "service.events",
-      "order.created",
-      content,
-      properties,
-    );
+    await expect(
+      publishConfirmed(
+        channel,
+        "service.events",
+        "order.created",
+        content,
+        properties,
+      ),
+    ).resolves.toBeUndefined();
   }
 });
 
@@ -140,7 +176,7 @@ test("events are validated and published to service.events by type", async () =>
     type: "order.created",
     payload: content,
   });
-  expect(channel.publish.mock.calls[0].slice(0, 4)).toEqual([
+  expect(channel.publish.mock.calls[0]?.slice(0, 4)).toEqual([
     "service.events",
     "order.created",
     content,
@@ -158,19 +194,20 @@ test("events are validated and published to service.events by type", async () =>
 });
 
 function topologyChannel() {
-  const log = [];
+  const log: unknown[][] = [];
   const record =
-    (name) =>
-    async (...args) => {
+    (name: string) =>
+    async (...args: unknown[]) => {
       log.push([name, ...args]);
     };
   return {
     log,
+    // Only the declarations declareTopology makes are faked.
     channel: {
       assertExchange: record("assertExchange"),
       assertQueue: record("assertQueue"),
       bindQueue: record("bindQueue"),
-    },
+    } as unknown as ConfirmChannel,
     verify: async () => {
       log.push(["verify"]);
     },
@@ -223,7 +260,7 @@ test("accepts retry delays and bindings at their limits", async () => {
       verify,
       delay,
     );
-    expect(log[3][2].arguments["x-message-ttl"]).toBe(delay);
+    expect(log[3]?.[2]).toHaveProperty(["arguments", "x-message-ttl"], delay);
     expect(log.filter((entry) => entry[0] === "bindQueue")).toHaveLength(2);
   }
 });
