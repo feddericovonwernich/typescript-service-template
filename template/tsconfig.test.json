@@ -1,0 +1,12 @@
+{
+  // Type-checks the tests with the service code. tsconfig.json stays the build
+  // configuration (the central gate builds dist/ from it), so tests are
+  // checked here instead: pnpm run typecheck and the tests-typecheck guard.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

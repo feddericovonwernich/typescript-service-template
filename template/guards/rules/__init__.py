@@ -3,10 +3,10 @@
 Pattern rules are declared in guards/config.json, not here. To drop a kit rule, remove it here, move its HISTORY.md entry to Retired, and delete its module and
 its check in guards/checks/ in the same change.
 """
-from . import architecture, fakes, generated, history, layout, links, patterns, settings, size, skills, versions
+from . import architecture, fakes, generated, history, layout, links, patterns, settings, size, skills, typecheck, versions
 
 RULES = (size.RULES + links.RULES + layout.RULES + skills.RULES + generated.RULES + history.RULES
-         + settings.RULES + architecture.RULES + versions.RULES + fakes.RULES)
+         + settings.RULES + architecture.RULES + versions.RULES + fakes.RULES + typecheck.RULES)
 
 
 def registry(config=None):

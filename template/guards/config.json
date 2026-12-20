@@ -36,6 +36,7 @@
       "stryker.config.mjs",
       "stryker.contracts.config.mjs",
       "tsconfig.json",
+      "tsconfig.test.json",
       "vitest.config.ts",
       "docs/",
       "guards/",
@@ -74,20 +75,15 @@
       "outbound/"
     ],
     "test": [
-      "*.test.mjs",
       "*.test.ts",
       "support/",
       "unit/",
       "contracts/"
     ],
     "test/unit": [
-      "*.test.mjs",
       "*.test.ts"
     ],
-    "test/contracts": [
-      "*.mjs",
-      "*.ts"
-    ],
+    "test/contracts": ["*.ts"],
     "src/contracts": [
       "generated/"
     ]

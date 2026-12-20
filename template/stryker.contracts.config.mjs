@@ -140,7 +140,7 @@ if (process.argv.includes("--check")) {
     testRunner: "vitest",
     plugins: ["@stryker-mutator/vitest-runner"],
     coverageAnalysis: "perTest",
-    mutate: ["test/contracts/**/*.mjs", "test/contracts/**/*.ts"],
+    mutate: ["test/contracts/**/*.ts"],
     ignorePatterns: [
       ".claude",
       ".agent",

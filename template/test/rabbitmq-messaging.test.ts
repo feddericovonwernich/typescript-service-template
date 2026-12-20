@@ -1,13 +1,14 @@
 import { test, expect } from "vitest";
 import { RabbitMQContainer } from "@testcontainers/rabbitmq";
 import { randomUUID } from "node:crypto";
-import amqp from "amqplib";
+import amqp, { type GetMessage } from "amqplib";
 import {
   declareTopology,
   publishConfirmed,
   publishEvent,
 } from "../src/adapters/outbound/rabbitmq/messaging.ts";
 import {
+  type DeliveryServices,
   consume,
   processDelivery,
   redriveOne,
@@ -19,6 +20,14 @@ import {
   verifyRetryPolicy,
 } from "../src/adapters/inbound/messaging/policy.ts";
 import { HandlerFailure } from "../src/application/messaging/ports.ts";
+import {
+  headersOf,
+  isRecord,
+  setRetryPolicy,
+  take,
+} from "./support/rabbitmq.ts";
+
+const authorization = `Basic ${Buffer.from("messaging:test-password").toString("base64")}`;
 
 test("routing, policy, retry and redrive preserve event bytes", async () => {
   const rabbit = await new RabbitMQContainer("rabbitmq:4.1.0-management-alpine")
@@ -35,15 +44,13 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
     clientProperties: { connection_name: connectionName },
   });
   const channel = await connection.createConfirmChannel();
-  const management = `http://messaging:test-password@${rabbit.getHost()}:${rabbit.getMappedPort(15672)}`;
+  const management = `http://messaging:test-password@${rabbit.getHost()}:${String(rabbit.getMappedPort(15672))}`;
   try {
     const healthUrl = new URL("/api/overview", management);
     healthUrl.username = "";
     healthUrl.password = "";
     const health = await fetch(healthUrl, {
-      headers: {
-        authorization: `Basic ${Buffer.from("messaging:test-password").toString("base64")}`,
-      },
+      headers: { authorization },
     });
     expect(health.status).toBe(200);
     await verifyBrokerIdentity(management, connectionName, "/");
@@ -59,14 +66,14 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       })
       .start();
     try {
-      const otherManagement = `http://messaging:test-password@${otherBroker.getHost()}:${otherBroker.getMappedPort(15672)}`;
+      const otherManagement = `http://messaging:test-password@${otherBroker.getHost()}:${String(otherBroker.getMappedPort(15672))}`;
       await expect(
         verifyBrokerIdentity(otherManagement, connectionName, "/"),
       ).rejects.toThrow("connection identity");
     } finally {
       await otherBroker.stop();
     }
-    const preflight = (identity, bindings) => async () => {
+    const preflight = (identity: string, bindings: string[]) => async () => {
       await verifyBrokerIdentity(management, connectionName, "/");
       await verifyNoExtraBindings(management, "/", identity, bindings);
     };
@@ -140,15 +147,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
     await expect(
       verifyRetryPolicy(management, "/", "inventory"),
     ).rejects.toThrow("policy verification");
-    const result = await rabbit.exec([
-      "rabbitmqctl",
-      "set_policy",
-      "safe-retry",
-      "^service\\..*\\.messages\\.retry$",
-      '{"dead-letter-strategy":"at-least-once","overflow":"reject-publish","dead-letter-exchange":""}',
-      "--apply-to",
-      "quorum_queues",
-    ]);
+    const result = await setRetryPolicy(rabbit, "at-least-once");
     expect(result.exitCode).toBe(0);
     await verifyRetryPolicy(management, "/", "inventory");
     const event = {
@@ -157,20 +156,17 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       payload: Buffer.from([255, 0, 128]),
     };
     await publishEvent(channel, event);
-    const original = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
-    const other = await channel.get("service.billing.messages", {
-      noAck: false,
-    });
+    const original = await take(channel, "service.inventory.messages");
+    const other = await take(channel, "service.billing.messages");
     expect(other.content).toEqual(event.payload);
     channel.ack(other);
-    const publish = (...args) => publishConfirmed(channel, ...args);
+    const publish: DeliveryServices["publish"] = (...args) =>
+      publishConfirmed(channel, ...args);
     const verifySafety = async () => {
       await verifyBrokerIdentity(management, connectionName, "/");
       await verifyRetryPolicy(management, "/", "inventory");
     };
-    const services = {
+    const services: DeliveryServices = {
       handle: async () => {
         throw new HandlerFailure(new Error("failure"));
       },
@@ -185,17 +181,18 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       services,
       verifySafety,
     );
-    let retried = false;
+    let retried: GetMessage | false = false;
     for (let i = 0; i < 30 && !retried; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       retried = await channel.get("service.inventory.messages", {
         noAck: false,
       });
     }
+    if (retried === false) throw new Error("the retry never came back");
     expect(retried.content).toEqual(event.payload);
     expect(retried.properties.messageId).toBe(event.id);
     expect(retried.properties.type).toBe(event.type);
-    expect(retried.properties.headers["x-service-retry-count"]).toBe(1);
+    expect(headersOf(retried)["x-service-retry-count"]).toBe(1);
     await processDelivery(
       channel,
       retried,
@@ -205,13 +202,9 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       verifySafety,
     );
     expect(await redriveOne(channel, "inventory", publish)).toBe(true);
-    const redriven = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
+    const redriven = await take(channel, "service.inventory.messages");
     expect(redriven.content).toEqual(event.payload);
-    expect(
-      redriven.properties.headers["x-service-retry-count"],
-    ).toBeUndefined();
+    expect(headersOf(redriven)["x-service-retry-count"]).toBeUndefined();
     channel.ack(redriven);
     await publishConfirmed(
       channel,
@@ -225,9 +218,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
         headers: { trace: "retained" },
       },
     );
-    const expiring = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
+    const expiring = await take(channel, "service.inventory.messages");
     await processDelivery(
       channel,
       expiring,
@@ -237,13 +228,11 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       verifySafety,
     );
     await new Promise((resolve) => setTimeout(resolve, 400));
-    const retained = await channel.get("service.inventory.messages.dead", {
-      noAck: false,
-    });
+    const retained = await take(channel, "service.inventory.messages.dead");
     expect(retained.content).toEqual(event.payload);
     expect(retained.properties.messageId).toBe("expires-on-primary");
     expect(retained.properties.type).toBe(event.type);
-    expect(retained.properties.headers.trace).toBe("retained");
+    expect(headersOf(retained).trace).toBe("retained");
     expect(retained.properties.expiration).toBeUndefined();
     channel.ack(retained);
     await publishConfirmed(
@@ -257,9 +246,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
         headers: { "x-service-retry-count": "bad", trace: "kept" },
       },
     );
-    const malformed = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
+    const malformed = await take(channel, "service.inventory.messages");
     await expect(
       processDelivery(
         channel,
@@ -276,9 +263,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       ),
     ).rejects.toThrow("publish failed");
     channel.nack(malformed, false, true);
-    const recovered = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
+    const recovered = await take(channel, "service.inventory.messages");
     await processDelivery(
       channel,
       recovered,
@@ -288,19 +273,15 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       verifySafety,
     );
     expect(await redriveOne(channel, "inventory", publish)).toBe(true);
-    const quarantined = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
-    expect(quarantined.properties.headers.trace).toBe("kept");
-    expect(
-      quarantined.properties.headers["x-service-retry-count"],
-    ).toBeUndefined();
+    const quarantined = await take(channel, "service.inventory.messages");
+    expect(headersOf(quarantined).trace).toBe("kept");
+    expect(headersOf(quarantined)["x-service-retry-count"]).toBeUndefined();
     channel.ack(quarantined);
-    const firstStarted = Promise.withResolvers();
-    const releaseFirst = Promise.withResolvers();
-    const secondStarted = Promise.withResolvers();
+    const firstStarted = Promise.withResolvers<undefined>();
+    const releaseFirst = Promise.withResolvers<undefined>();
+    const secondStarted = Promise.withResolvers<undefined>();
     let handled = 0;
-    let consumerError;
+    let consumerError: unknown;
     const consumerTag = await consume(channel, {
       identity: "inventory",
       vhost: "/",
@@ -314,9 +295,9 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
         handle: async () => {
           handled++;
           if (handled === 1) {
-            firstStarted.resolve();
+            firstStarted.resolve(undefined);
             await releaseFirst.promise;
-          } else secondStarted.resolve();
+          } else secondStarted.resolve(undefined);
         },
       },
       onError: (error) => {
@@ -329,19 +310,18 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       await firstStarted.promise;
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(handled).toBe(1);
-      releaseFirst.resolve();
+      releaseFirst.resolve(undefined);
       await Promise.race([
         secondStarted.promise,
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error("second delivery timed out")),
-            3000,
-          ),
-        ),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => {
+            reject(new Error("second delivery timed out"));
+          }, 3000);
+        }),
       ]);
       expect(consumerError).toBeUndefined();
     } finally {
-      releaseFirst.resolve();
+      releaseFirst.resolve(undefined);
       await channel.cancel(consumerTag);
     }
     await publishConfirmed(
@@ -351,33 +331,23 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       event.payload,
       { messageId: "policy-change", type: event.type },
     );
-    const pending = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
-    const downgraded = await rabbit.exec([
-      "rabbitmqctl",
-      "set_policy",
-      "safe-retry",
-      "^service\\..*\\.messages\\.retry$",
-      '{"dead-letter-strategy":"at-most-once","overflow":"reject-publish","dead-letter-exchange":""}',
-      "--apply-to",
-      "quorum_queues",
-    ]);
+    const pending = await take(channel, "service.inventory.messages");
+    const downgraded = await setRetryPolicy(rabbit, "at-most-once");
     expect(downgraded.exitCode).toBe(0);
     let observedDowngrade = false;
     for (let i = 0; i < 100 && !observedDowngrade; i++) {
       const response = await fetch(
         new URL("/api/queues/%2F/service.inventory.messages.retry", healthUrl),
         {
-          headers: {
-            authorization: `Basic ${Buffer.from("messaging:test-password").toString("base64")}`,
-          },
+          headers: { authorization },
         },
       );
-      const details = await response.json();
+      const details: unknown = await response.json();
       observedDowngrade =
-        details.effective_policy_definition?.["dead-letter-strategy"] ===
-        "at-most-once";
+        isRecord(details) &&
+        isRecord(details.effective_policy_definition) &&
+        details.effective_policy_definition["dead-letter-strategy"] ===
+          "at-most-once";
       if (!observedDowngrade)
         await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -386,9 +356,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       processDelivery(channel, pending, "inventory", 1, services, verifySafety),
     ).rejects.toThrow("policy verification");
     channel.nack(pending, false, true);
-    const stillPending = await channel.get("service.inventory.messages", {
-      noAck: false,
-    });
+    const stillPending = await take(channel, "service.inventory.messages");
     expect(stillPending.properties.messageId).toBe("policy-change");
     channel.ack(stillPending);
     await expect(

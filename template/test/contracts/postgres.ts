@@ -1,5 +1,5 @@
 // What the fast tests assume about PostgreSQL. Tests in test/unit/ expect the adapters to send
-// exactly these statements to their fake pg client; test/postgres-messaging.test.mjs prepares each
+// exactly these statements to their fake pg client; test/postgres-messaging.test.ts prepares each
 // one against the real, migrated schema. Change a statement here and in the adapter together.
 export const sql = {
   enqueue:

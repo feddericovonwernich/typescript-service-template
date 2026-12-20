@@ -40,3 +40,4 @@ Records are append-only. To change a decision, write a new record that supersede
 - [ADR-011](ADR-011-mutation-test-the-fake-contracts.md): Mutation-test the fake contracts against the container tests
 - [ADR-012](ADR-012-unroutable-events-wait-in-the-outbox.md): an event no queue is bound to waits in the outbox and is retried; the service keeps running
 - [ADR-013](ADR-013-feature-routes-register-in-one-list.md): feature HTTP routes register through `featureRoutes`, which `createApp` always reads; a test refuses routes that depend on wiring
+- [ADR-014](ADR-014-tests-are-typed-and-linted.md): tests are TypeScript, type-checked through `tsconfig.test.json` (the `tests-typecheck` guard) and linted with the service's rules plus Vitest's

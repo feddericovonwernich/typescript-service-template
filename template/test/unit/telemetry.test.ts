@@ -1,25 +1,28 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createApp } from "../../src/app.ts";
+import type { NodeSDK } from "@opentelemetry/sdk-node";
 import { test, expect } from "vitest";
 import { startTelemetry } from "../../src/telemetry.ts";
 
 test("exports traces and metrics to the configured collector", async () => {
-  const paths = [];
+  const paths: (string | undefined)[] = [];
   const server = createServer((request, response) => {
     paths.push(request.url);
     request.resume();
     response.writeHead(200, { "content-type": "application/json" });
     response.end("{}");
   });
-  let sdk;
+  let sdk: NodeSDK | undefined;
   let stopped = false;
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
+    if (typeof address !== "object" || address === null)
+      throw new Error("the collector is not listening on a TCP port");
     sdk = startTelemetry(
-      `http://127.0.0.1:${address.port}/otel`,
+      `http://127.0.0.1:${String(address.port)}/otel`,
       "test-service",
     );
     const app = createApp(() => Promise.resolve());
@@ -42,9 +45,12 @@ test("exports traces and metrics to the configured collector", async () => {
       // The test has already failed; closing the collector matters more.
     } finally {
       if (server.listening) {
-        await new Promise((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => {
+            if (error) reject(error);
+            else resolve();
+          });
+        });
       }
     }
   }

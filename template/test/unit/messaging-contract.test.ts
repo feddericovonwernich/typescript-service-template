@@ -2,34 +2,46 @@ import { expect, test } from "vitest";
 import {
   queueNames,
   validateEvent,
+  type EventMessage,
 } from "../../src/application/messaging/contract.ts";
 
-const event = (id, type) => ({ id, type, payload: Buffer.from("p") });
+const event = (id: string, type: string): EventMessage => ({
+  id,
+  type,
+  payload: Buffer.from("p"),
+});
 const shortString = "Message ID and type must be nonempty AMQP short strings";
 
 test("accepts IDs and types up to 255 UTF-8 bytes", () => {
-  validateEvent(event("a".repeat(255), "order.created"));
-  validateEvent(event("id", `${"é".repeat(127)}a`));
+  expect(() => {
+    validateEvent(event("a".repeat(255), "order.created"));
+  }).not.toThrow();
+  expect(() => {
+    validateEvent(event("id", `${"é".repeat(127)}a`));
+  }).not.toThrow();
 });
 
 test("rejects IDs and types that are not AMQP short strings", () => {
-  for (const [id, type] of [
+  const invalid: [id: string, type: string][] = [
     ["", "order.created"],
     ["id", ""],
     ["a\0b", "order.created"],
     ["id", "order\0created"],
     ["a".repeat(256), "order.created"],
     ["id", "é".repeat(128)],
-  ]) {
-    expect(() => validateEvent(event(id, type))).toThrow(shortString);
+  ];
+  for (const [id, type] of invalid) {
+    expect(() => {
+      validateEvent(event(id, type));
+    }).toThrow(shortString);
   }
 });
 
 test("rejects wildcard event types", () => {
   for (const type of ["order.*", "order.#", "*", "#.created"]) {
-    expect(() => validateEvent(event("id", type))).toThrow(
-      "Event type must be a concrete topic",
-    );
+    expect(() => {
+      validateEvent(event("id", type));
+    }).toThrow("Event type must be a concrete topic");
   }
 });
 

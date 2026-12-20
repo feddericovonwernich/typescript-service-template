@@ -289,7 +289,7 @@ export function orderRoutes(
 }
 ```
 
-Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.mjs` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
+Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.ts` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
 
 In `routes.ts`, list the use case, what it does before it is wired, and the routes. Before it is wired a use case must be a function that rejects, so the route answers 500. It must not be `null`, `undefined` or a flag, which the invariance test refuses. Both lists are frozen, so nothing can add a route to them at startup.
 
@@ -313,7 +313,7 @@ export const featureRoutes: readonly ((
 ]);
 ```
 
-`test/unit/http-app.test.mjs` checks the exact list of paths in the OpenAPI description. Add `"/orders"` to it.
+`test/unit/http-app.test.ts` checks the exact list of paths in the OpenAPI description. Add `"/orders"` to it.
 
 ## 7. Wire it up (composition root)
 
@@ -354,13 +354,13 @@ Then configure the messaging:
 
 ## 8. Test it
 
-Write both kinds of tests. The quality gate needs the container tests to cover the adapters, and mutation testing runs only the unit tests, so every file you add, adapters included, needs unit tests too.
+Write both kinds of tests. Tests are TypeScript too: `pnpm run typecheck` checks them through `tsconfig.test.json`, and `pnpm run lint` holds them to the same strict rules as `src/`. They import source and other test files with the `.ts` extension. The quality gate needs the container tests to cover the adapters, and mutation testing runs only the unit tests, so every file you add, adapters included, needs unit tests too.
 
 **Unit tests** go in `test/unit/` and never start containers. Test the rules directly:
 
-`test/unit/order.test.mjs`:
+`test/unit/order.test.ts`:
 
-```js
+```ts
 import { expect, test } from "vitest";
 import {
   InvalidOrder,
@@ -384,24 +384,42 @@ test("an order needs an item and a whole quantity within range", () => {
 
 Test the use case with a fake transaction that commits only when the work succeeds:
 
-`test/unit/place-order.test.mjs`:
+`test/unit/place-order.test.ts`:
 
-```js
+```ts
 import { fromBinary } from "@bufbuild/protobuf";
-import { expect, test } from "vitest";
-import { OrderPlacedSchema } from "../../src/contracts/generated/orders/v1/orders_pb.ts";
+import { assert, expect, test } from "vitest";
+import type { EventMessage } from "../../src/application/messaging/contract.ts";
 import { placeOrder } from "../../src/application/orders/place-order.ts";
+import type {
+  OrdersUnitOfWork,
+  Transactions,
+} from "../../src/application/orders/ports.ts";
+import { OrderPlacedSchema } from "../../src/contracts/generated/orders/v1/orders_pb.ts";
+import type { Order } from "../../src/domain/order.ts";
 
-function fakeTransactions() {
-  const committed = { orders: [], events: [] };
+// What a transaction wrote.
+interface Written {
+  orders: Order[];
+  events: EventMessage[];
+}
+
+function fakeTransactions(): Transactions<OrdersUnitOfWork> & {
+  committed: Written;
+} {
+  const committed: Written = { orders: [], events: [] };
   return {
     committed,
     async run(work) {
-      const pending = { orders: [], events: [] };
+      const pending: Written = { orders: [], events: [] };
       const result = await work({
-        saveOrder: async (order) => void pending.orders.push(order),
+        saveOrder: async (order) => {
+          pending.orders.push(order);
+        },
         markPaid: async () => undefined,
-        publish: async (event) => void pending.events.push(event),
+        publish: async (event) => {
+          pending.events.push(event);
+        },
       });
       committed.orders.push(...pending.orders);
       committed.events.push(...pending.events);
@@ -414,7 +432,9 @@ test("placing an order saves it and publishes OrderPlaced in the same transactio
   const transactions = fakeTransactions();
   const order = await placeOrder(transactions, { item: "book", quantity: 2 });
   expect(transactions.committed.orders).toEqual([order]);
+  expect(transactions.committed.events).toHaveLength(1);
   const [event] = transactions.committed.events;
+  assert(event !== undefined);
   expect(event.type).toBe("orders.order-placed");
   expect(fromBinary(OrderPlacedSchema, event.payload)).toMatchObject({
     orderId: order.id,
@@ -432,13 +452,14 @@ test("an invalid order saves and publishes nothing", async () => {
 });
 ```
 
-`test/unit/payment-confirmed.test.mjs`:
+`test/unit/payment-confirmed.test.ts`:
 
-```js
+```ts
 import { create, toBinary } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
-import { PaymentConfirmedSchema } from "../../src/contracts/generated/billing/v1/payments_pb.ts";
 import { paymentConfirmed } from "../../src/application/orders/payment-confirmed.ts";
+import type { OrdersUnitOfWork } from "../../src/application/orders/ports.ts";
+import { PaymentConfirmedSchema } from "../../src/contracts/generated/billing/v1/payments_pb.ts";
 
 const payload = Buffer.from(
   toBinary(
@@ -447,30 +468,43 @@ const payload = Buffer.from(
   ),
 );
 
+// The handler only marks orders paid: saving or publishing fails the test.
+function unitOfWork(paid: string[] = []): OrdersUnitOfWork {
+  return {
+    saveOrder: () => Promise.reject(new Error("saveOrder is not expected")),
+    markPaid: async (id) => {
+      paid.push(id);
+    },
+    publish: () => Promise.reject(new Error("publish is not expected")),
+  };
+}
+
 test("a confirmed payment marks the order paid", async () => {
-  const paid = [];
+  const paid: string[] = [];
   await paymentConfirmed.handle(
     { id: "m-1", type: "billing.payment-confirmed", payload },
-    { markPaid: async (id) => void paid.push(id) },
+    unitOfWork(paid),
   );
   expect(paid).toEqual(["o-1"]);
 });
 
 test("another event type fails, so it is retried and then dead-lettered", async () => {
+  const paid: string[] = [];
   await expect(
     paymentConfirmed.handle(
       { id: "m-1", type: "billing.refunded", payload },
-      { markPaid: async () => undefined },
+      unitOfWork(paid),
     ),
   ).rejects.toThrow("Unexpected event type");
+  expect(paid).toEqual([]);
 });
 ```
 
 Test the route with a fake use case, through `app.inject` (no server or network):
 
-`test/unit/order-routes.test.mjs`:
+`test/unit/order-routes.test.ts`:
 
-```js
+```ts
 import { expect, test } from "vitest";
 import { createApp } from "../../src/app.ts";
 import { InvalidOrder } from "../../src/domain/order.ts";
@@ -478,14 +512,14 @@ import { InvalidOrder } from "../../src/domain/order.ts";
 const ready = async () => undefined;
 
 test("POST /orders validates the body and returns the new order's id", async () => {
-  const placed = [];
+  const placed: { item: string; quantity: number }[] = [];
   const app = createApp(ready, {
     placeOrder: async (input) => {
       placed.push(input);
       return { id: "o-1", ...input };
     },
   });
-  const post = (payload) =>
+  const post = (payload: object) =>
     app.inject({ method: "POST", url: "/orders", payload });
   const created = await post({ item: "book", quantity: 2 });
   expect(created.statusCode).toBe(201);
@@ -521,7 +555,7 @@ test("a rule the domain refuses answers 400 with its message", async () => {
 test("the route is in the OpenAPI description even when nothing is wired", async () => {
   const app = createApp(ready);
   await app.ready();
-  expect(app.swagger().paths["/orders"].post).toBeDefined();
+  expect(app.swagger().paths?.["/orders"]?.post).toBeDefined();
   const response = await app.inject({
     method: "POST",
     url: "/orders",
@@ -534,11 +568,11 @@ test("the route is in the OpenAPI description even when nothing is wired", async
 
 **A fake that imitates PostgreSQL needs a contract.** To unit-test the adapter, a fake pg client records the statements it receives. The SQL it expects must not be written inline: the `fake-contracts-verified` guard requires it to come from a module in `test/contracts/`, which a container test checks against the real database:
 
-`test/contracts/orders.mjs`:
+`test/contracts/orders.ts`:
 
-```js
-// The SQL the orders adapter sends. test/unit/orders-adapter.test.mjs expects the adapter to send
-// exactly these statements to its fake client; test/orders.test.mjs prepares each one against the
+```ts
+// The SQL the orders adapter sends. test/unit/orders-adapter.test.ts expects the adapter to send
+// exactly these statements to its fake client; test/orders.test.ts prepares each one against the
 // real, migrated schema. Change a statement here and in the adapter together.
 export const ordersSql = {
   saveOrder: "INSERT INTO orders (id, item, quantity) VALUES ($1, $2, $3)",
@@ -546,28 +580,34 @@ export const ordersSql = {
 };
 ```
 
-`test/unit/orders-adapter.test.mjs`:
+`test/unit/orders-adapter.test.ts`:
 
-```js
+```ts
+import type { Pool, PoolClient } from "pg";
 import { expect, test, vi } from "vitest";
 import {
   bindOrdersUnitOfWork,
   postgresTransactions,
 } from "../../src/adapters/outbound/postgres/orders.ts";
-import { ordersSql } from "../contracts/orders.mjs";
-import { sql } from "../contracts/postgres.mjs";
+import { ordersSql } from "../contracts/orders.ts";
+import { sql } from "../contracts/postgres.ts";
 
 // A fake pg client that records each statement and answers with rowCount.
 function database(rowCount = 1) {
-  const log = [];
+  const log: unknown[][] = [];
+  // The adapter only queries, releases and connects, so the fakes implement
+  // just that and are cast to the full pg types.
   const client = {
-    query: vi.fn(async (text, params) => {
+    query: vi.fn(async (text: string, params?: unknown[]) => {
       log.push(params === undefined ? [text] : [text, params]);
       return { rows: [], rowCount };
     }),
-    release: vi.fn(() => log.push(["release"])),
-  };
-  return { log, client, pool: { connect: vi.fn(async () => client) } };
+    release: vi.fn(() => {
+      log.push(["release"]);
+    }),
+  } as unknown as PoolClient;
+  const pool = { connect: vi.fn(async () => client) } as unknown as Pool;
+  return { log, client, pool };
 }
 
 test("saving, paying and publishing send the contract's statements", async () => {
@@ -610,9 +650,9 @@ test("a transaction commits work that succeeds and rolls back work that fails", 
 
 **A container test** goes directly in `test/`. It starts a real PostgreSQL, runs the migrations, prepares each statement of the contract against the real schema, and goes through the real route, use case and adapter, including a rollback, a payment, and a payment for an unknown order:
 
-`test/orders.test.mjs`:
+`test/orders.test.ts`:
 
-```js
+```ts
 import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { create, toBinary } from "@bufbuild/protobuf";
@@ -628,7 +668,8 @@ import { inInboxTransaction } from "../src/adapters/outbound/postgres/messaging.
 import { placeOrder } from "../src/application/orders/place-order.ts";
 import { paymentConfirmed } from "../src/application/orders/payment-confirmed.ts";
 import { PaymentConfirmedSchema } from "../src/contracts/generated/billing/v1/payments_pb.ts";
-import { ordersSql } from "./contracts/orders.mjs";
+import type { EventMessage } from "../src/application/messaging/contract.ts";
+import { ordersSql } from "./contracts/orders.ts";
 
 test("an order placed over HTTP is stored with its event, and a payment marks it paid", async () => {
   const postgres = await new PostgreSqlContainer(
@@ -659,7 +700,7 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
     });
     await app.close();
     expect(response.statusCode).toBe(201);
-    const { id } = response.json();
+    const { id } = response.json<{ id: string }>();
     const orders = await pool.query(
       "SELECT item, quantity, paid FROM orders WHERE id = $1",
       [id],
@@ -683,7 +724,7 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
     );
     expect(rolledBack.rows).toEqual([]);
 
-    const event = {
+    const event: EventMessage = {
       id: "payment-1",
       type: "billing.payment-confirmed",
       payload: Buffer.from(
@@ -702,7 +743,7 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
     expect(paid.rows).toEqual([{ paid: true }]);
 
     // A payment for an unknown order fails, so its inbox claim rolls back and it can be retried.
-    const unknown = {
+    const unknown: EventMessage = {
       ...event,
       id: "payment-2",
       payload: Buffer.from(
@@ -728,7 +769,7 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
 });
 ```
 
-The `contract-mutation` check then changes each value in `test/contracts/orders.mjs` and requires this container test to fail for every change, so a contract it imports but does not really check is caught. Run it locally with `pnpm run test:contract-mutation`.
+The `contract-mutation` check then changes each value in `test/contracts/orders.ts` and requires this container test to fail for every change, so a contract it imports but does not really check is caught. Run it locally with `pnpm run test:contract-mutation`.
 
 ## 9. Check it
 

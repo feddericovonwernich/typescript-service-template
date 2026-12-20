@@ -1,47 +1,77 @@
+import type {
+  ConfirmChannel,
+  ConsumeMessage,
+  MessageProperties,
+  MessagePropertyHeaders,
+} from "amqplib";
 import { expect, test, vi } from "vitest";
-import { processDelivery } from "../../src/adapters/inbound/messaging/consumer.ts";
+import {
+  type DeliveryServices,
+  processDelivery,
+} from "../../src/adapters/inbound/messaging/consumer.ts";
+import type { EventMessage } from "../../src/application/messaging/contract.ts";
 import { HandlerFailure } from "../../src/application/messaging/ports.ts";
 
 const content = Buffer.from("event bytes");
-const message = (properties = {}) => ({
-  content,
-  fields: {},
-  properties: {
-    messageId: "m-1",
-    type: "order.created",
-    headers: { trace: "t-1" },
-    expiration: "60000",
-    ...properties,
-  },
-});
-const event = { id: "m-1", type: "order.created", payload: content };
+const message = (properties: Partial<MessageProperties> = {}) =>
+  // Only the properties the consumer reads; amqplib fills in the rest.
+  ({
+    content,
+    fields: {
+      deliveryTag: 1,
+      redelivered: false,
+      exchange: "service.events",
+      routingKey: "order.created",
+      consumerTag: "ctag",
+    },
+    properties: {
+      messageId: "m-1",
+      type: "order.created",
+      headers: { trace: "t-1" },
+      expiration: "60000",
+      ...properties,
+    },
+  }) as ConsumeMessage;
+const event: EventMessage = {
+  id: "m-1",
+  type: "order.created",
+  payload: content,
+};
 const queues = {
   primary: "service.orders-api.messages",
   retry: "service.orders-api.messages.retry",
   dead: "service.orders-api.messages.dead",
 };
 
-function harness(handle = async () => {}) {
-  const log = [];
-  const channel = { ack: vi.fn((delivery) => log.push(["ack", delivery])) };
+function harness(handle: DeliveryServices["handle"] = async () => undefined) {
+  const log: unknown[][] = [];
+  const channel = {
+    ack: vi.fn<ConfirmChannel["ack"]>((delivery) => {
+      log.push(["ack", delivery]);
+    }),
+  };
+  // processDelivery only acknowledges through the channel.
+  const confirmChannel = channel as unknown as ConfirmChannel;
   const services = {
-    handle: vi.fn(async (received) => {
+    handle: vi.fn<DeliveryServices["handle"]>(async (received) => {
       log.push(["handle", received]);
       await handle(received);
     }),
-    reportFailure: vi.fn((error, received) =>
-      log.push(["report", error, received]),
+    reportFailure: vi.fn<DeliveryServices["reportFailure"]>(
+      (error, received) => {
+        log.push(["report", error, received]);
+      },
     ),
-    publish: vi.fn(async (...args) => {
+    publish: vi.fn<DeliveryServices["publish"]>(async (...args) => {
       log.push(["publish", ...args]);
     }),
-  };
+  } satisfies DeliveryServices;
   const verify = vi.fn(async () => {
     log.push(["verify"]);
   });
-  const deliver = (delivery, maxRetries = 3) =>
+  const deliver = (delivery: ConsumeMessage, maxRetries = 3) =>
     processDelivery(
-      channel,
+      confirmChannel,
       delivery,
       "orders-api",
       maxRetries,
@@ -51,8 +81,8 @@ function harness(handle = async () => {}) {
   return { log, channel, services, verify, deliver };
 }
 const failing =
-  (error = new HandlerFailure(new Error("boom"))) =>
-  async () => {
+  (error: Error = new HandlerFailure(new Error("boom"))) =>
+  async (): Promise<never> => {
     throw error;
   };
 
@@ -112,15 +142,16 @@ test("a first failure without headers starts the retry count", async () => {
 test("the last allowed retry still goes to the retry queue", async () => {
   const { services, deliver } = harness(failing());
   await deliver(message({ headers: { "x-service-retry-count": 2 } }), 3);
-  expect(services.publish.mock.calls[0][1]).toBe(queues.retry);
+  expect(services.publish.mock.calls[0]?.[1]).toBe(queues.retry);
 });
 
 test("exhausted retries dead-letter the delivery without its expiration", async () => {
-  for (const [count, maxRetries] of [
+  const limits: [count: number, maxRetries: number][] = [
     [3, 3],
     [0, 0],
     [2147483647, 2147483647],
-  ]) {
+  ];
+  for (const [count, maxRetries] of limits) {
     const { log, verify, deliver } = harness(failing());
     const delivery = message({
       headers: { trace: "t-1", "x-service-retry-count": count },
@@ -165,20 +196,24 @@ test("malformed deliveries are dead-lettered without running the handler", async
     expect(services.reportFailure).not.toHaveBeenCalled();
     expect(verify).not.toHaveBeenCalled();
     expect(services.publish).toHaveBeenCalledOnce();
-    expect(services.publish.mock.calls[0][1]).toBe(queues.dead);
-    expect(services.publish.mock.calls[0][3]).not.toHaveProperty("expiration");
+    expect(services.publish.mock.calls[0]?.[1]).toBe(queues.dead);
+    expect(services.publish.mock.calls[0]?.[3]).not.toHaveProperty(
+      "expiration",
+    );
     expect(channel.ack).toHaveBeenCalledWith(delivery);
   }
 });
 
 test("a retry count inherited from a prototype is ignored", async () => {
   const { services, deliver } = harness(failing());
-  const headers = Object.create({ "x-service-retry-count": 5 });
+  const headers: MessagePropertyHeaders = {};
+  Object.setPrototypeOf(headers, { "x-service-retry-count": 5 });
   await deliver(message({ headers }));
-  expect(services.publish.mock.calls[0][1]).toBe(queues.retry);
-  expect(
-    services.publish.mock.calls[0][3].headers["x-service-retry-count"],
-  ).toBe(1);
+  expect(services.publish.mock.calls[0]?.[1]).toBe(queues.retry);
+  expect(services.publish.mock.calls[0]?.[3]).toHaveProperty(
+    ["headers", "x-service-retry-count"],
+    1,
+  );
 });
 
 test("an unexpected handler error is not acknowledged", async () => {

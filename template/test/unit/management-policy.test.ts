@@ -12,7 +12,7 @@ import {
   paths,
   retryQueue as healthyRetryQueue,
   streamQueueFlag,
-} from "../contracts/rabbitmq-management.mjs";
+} from "../contracts/rabbitmq-management.ts";
 
 const managementUrl = "http://guest%40ops:p%3Ass@mgmt.test:15672";
 const identityError =
@@ -29,24 +29,33 @@ const managementOrigin = "http://mgmt.test:15672";
 
 // Each route answers its responses in turn, repeating the last one. A function
 // response runs first (to move the clock); a number is an HTTP status.
-function management(routes) {
-  const calls = [];
+interface Call {
+  url: string;
+  init: RequestInit | undefined;
+}
+type Delayed = () => unknown;
+const isDelayed = (value: unknown): value is Delayed =>
+  typeof value === "function";
+
+function management(routes: Record<string, unknown[]>) {
+  const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url, init) => {
+    vi.fn(async (url: URL | string, init?: RequestInit) => {
       calls.push({ url: String(url), init });
       const responses = routes[new URL(String(url)).pathname];
       if (!responses) return new Response("", { status: 500 });
       let value = responses.length > 1 ? responses.shift() : responses[0];
-      if (typeof value === "function") value = value();
+      if (isDelayed(value)) value = value();
       if (typeof value === "number") return new Response("", { status: value });
       return Response.json(value);
     }),
   );
   return calls;
 }
-const pathsOf = (calls) => calls.map((call) => new URL(call.url).pathname);
-const after = (ms, value) => () => {
+const pathsOf = (calls: Call[]) =>
+  calls.map((call) => new URL(call.url).pathname);
+const after = (ms: number, value: unknown) => (): unknown => {
   vi.setSystemTime(Date.now() + ms);
   return value;
 };
@@ -64,11 +73,11 @@ test("authenticates with decoded credentials kept out of the URL", async () => {
   const calls = management({ [connectionsPath]: [[connection("svc")]] });
   await verifyBrokerIdentity(managementUrl, "svc", "/");
   expect(calls).toHaveLength(1);
-  expect(calls[0].url).toBe(managementOrigin + connectionsPath);
-  expect(calls[0].init.headers).toEqual({
+  expect(calls[0]?.url).toBe(managementOrigin + connectionsPath);
+  expect(calls[0]?.init?.headers).toEqual({
     authorization: `Basic ${Buffer.from("guest@ops:p:ss").toString("base64")}`,
   });
-  expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
+  expect(calls[0]?.init?.signal).toBeInstanceOf(AbortSignal);
 });
 
 test("identity check refuses a missing connection name without asking", async () => {
@@ -133,7 +142,10 @@ test("identity check waits at most 15 seconds for the connection", async () => {
 const healthy = healthyRetryQueue(primary);
 const queueArguments = healthy.arguments;
 const retryPolicy = healthy.effective_policy_definition;
-const retryQueue = (args = {}, policy = {}) => ({
+const retryQueue = (
+  args: Record<string, unknown> = {},
+  policy: Record<string, unknown> = {},
+) => ({
   ...healthy,
   arguments: { ...queueArguments, ...args },
   effective_policy_definition: { ...retryPolicy, ...policy },
@@ -206,7 +218,7 @@ test("retry check waits for the queue and for its policy to apply", async () => 
 });
 
 test("retry check refuses a queue that would lose or misroute retries", async () => {
-  const queues = [
+  const queues: unknown[] = [
     null,
     {},
     { arguments: null },
@@ -225,13 +237,15 @@ test("retry check refuses a queue that would lose or misroute retries", async ()
     500,
   ];
   for (const key of Object.keys(queueArguments)) {
-    const args = { ...queueArguments };
-    delete args[key];
+    const args = Object.fromEntries(
+      Object.entries(queueArguments).filter(([name]) => name !== key),
+    );
     queues.push({ arguments: args, effective_policy_definition: retryPolicy });
   }
   for (const key of Object.keys(retryPolicy)) {
-    const policy = { ...retryPolicy };
-    delete policy[key];
+    const policy = Object.fromEntries(
+      Object.entries(retryPolicy).filter(([name]) => name !== key),
+    );
     queues.push({
       arguments: queueArguments,
       effective_policy_definition: policy,
@@ -269,7 +283,10 @@ test("retry check waits at most 10 seconds", async () => {
   }
 });
 
-const binding = (key, extra = {}) => ({ ...serviceBinding(key), ...extra });
+const binding = (key: string, extra: Record<string, unknown> = {}) => ({
+  ...serviceBinding(key),
+  ...extra,
+});
 const defaultBinding = defaultExchangeBinding(primary);
 
 test("accepts exactly the configured service.events bindings", async () => {
@@ -326,7 +343,8 @@ test("refuses malformed or unexpected bindings", async () => {
     [{ source: 5 }],
     [binding("refund.*")],
     [{ source: "service.events", arguments: {} }],
-    [binding(5)],
+    // A routing key that is not a string.
+    [binding("order.created", { routing_key: 5 })],
     [binding("order.created", { arguments: { "x-match": "all" } })],
     [binding("order.created", { arguments: null })],
     [binding("order.created", { arguments: [] })],

@@ -1,13 +1,14 @@
 import { test, expect } from "vitest";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
-import pg from "pg";
+import pg, { type PoolClient } from "pg";
 import { readFile } from "node:fs/promises";
 import {
   enqueue,
   dispatchOne,
   inInboxTransaction,
 } from "../src/adapters/outbound/postgres/messaging.ts";
-import { sql } from "./contracts/postgres.mjs";
+import type { EventMessage } from "../src/application/messaging/contract.ts";
+import { sql } from "./contracts/postgres.ts";
 
 test("outbox and inbox follow domain transaction boundaries and recover failed dispatch", async () => {
   const postgres = await new PostgreSqlContainer(
@@ -53,7 +54,7 @@ test("outbox and inbox follow domain transaction boundaries and recover failed d
         throw new Error("broker unavailable");
       }),
     ).rejects.toThrow("broker unavailable");
-    let delivered;
+    let delivered: EventMessage | undefined;
     expect(
       await dispatchOne(pool, async (value) => {
         delivered = value;
@@ -61,7 +62,10 @@ test("outbox and inbox follow domain transaction boundaries and recover failed d
     ).toBe(true);
     expect(delivered).toEqual(event);
     expect(await dispatchOne(pool, async () => {})).toBe(false);
-    const handler = async (tx, value) => {
+    const handler = async (
+      tx: PoolClient,
+      value: EventMessage,
+    ): Promise<void> => {
       await tx.query("INSERT INTO effects VALUES ($1)", [value.id]);
     };
     await expect(
