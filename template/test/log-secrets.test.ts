@@ -48,7 +48,7 @@ interface StartedService {
 function startService(env: Record<string, string>): StartedService {
   const child = spawn(process.execPath, ["dist/main.js"], {
     cwd: root,
-    env: { PATH: process.env.PATH, ...env },
+    env: { PATH: process.env["PATH"], ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const output = { text: "" };

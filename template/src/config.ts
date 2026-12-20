@@ -33,9 +33,9 @@ function requiredUrl(
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const host = env.SERVICE_HOST ?? "0.0.0.0";
+  const host = env["SERVICE_HOST"] ?? "0.0.0.0";
   if (host.trim() === "") throw new Error("SERVICE_HOST must not be empty");
-  const rawPort = env.SERVICE_PORT ?? "8080";
+  const rawPort = env["SERVICE_PORT"] ?? "8080";
   const port = Number(rawPort);
   if (
     !/^[0-9]+$/.test(rawPort) ||
@@ -56,11 +56,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   ) {
     throw new Error("Package name is required for the service identity");
   }
-  const identity = env.SERVICE_IDENTITY ?? manifest.name;
+  const identity = env["SERVICE_IDENTITY"] ?? manifest.name;
   if (identity.length > 214 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(identity)) {
     throw new Error("SERVICE_IDENTITY must be a valid service name");
   }
-  const rawBindings = env.SERVICE_EVENT_BINDINGS ?? "";
+  const rawBindings = env["SERVICE_EVENT_BINDINGS"] ?? "";
   const eventBindings =
     rawBindings === ""
       ? []

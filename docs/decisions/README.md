@@ -43,3 +43,4 @@ Records are append-only. To change a decision, write a new record that supersede
 - [ADR-014](ADR-014-tests-are-typed-and-linted.md): tests are TypeScript, type-checked through `tsconfig.test.json` (the `tests-typecheck` guard) and linted with the service's rules plus Vitest's
 - [ADR-015](ADR-015-zero-cost-lint-rules.md): the stylistic preset and shared lint rules (exhaustive switches, type-only imports, no object-literal assertions, and others) apply to the service code and the tests
 - [ADR-016](ADR-016-cleanup-lint-rules.md): `eqeqeq`, property-style method signatures and strict boolean expressions (only booleans and nullable objects as conditions) for all code; declared return types on `src/` exports
+- [ADR-017](ADR-017-stricter-compiler-flags.md): `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax` and `isolatedModules` are on for the service code and the tests

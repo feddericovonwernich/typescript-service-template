@@ -35,8 +35,8 @@ function entries(value: unknown): Entry[] {
   return list.map(entry);
 }
 function connectionName(value: Entry): unknown {
-  const properties = value.client_properties;
-  return isEntry(properties) ? properties.connection_name : undefined;
+  const properties = value["client_properties"];
+  return isEntry(properties) ? properties["connection_name"] : undefined;
 }
 // expect.objectContaining(fixture) as a predicate. Vitest types the matcher
 // as any, so it is read through the one method used here.
@@ -135,13 +135,15 @@ test("a real broker's management API answers what the fakes assume", async () =>
       paths.queue("/", queues.retry),
       entry,
       (queue) =>
-        isEntry(queue.effective_policy_definition) &&
-        Object.keys(queue.effective_policy_definition).length > 0,
+        isEntry(queue["effective_policy_definition"]) &&
+        Object.keys(queue["effective_policy_definition"]).length > 0,
     );
-    expect(retry.arguments).toMatchObject(retryQueueArguments(queues.primary));
+    expect(retry["arguments"]).toMatchObject(
+      retryQueueArguments(queues.primary),
+    );
     expect(retry).toMatchObject(retryQueue(queues.primary));
     // ...and they describe this retry queue, not any queue.
-    expect(retry.arguments).not.toMatchObject(
+    expect(retry["arguments"]).not.toMatchObject(
       retryQueueArguments("another.primary"),
     );
     expect(retry).not.toMatchObject(retryQueue("another.primary"));
@@ -153,9 +155,9 @@ test("a real broker's management API answers what the fakes assume", async () =>
       matching(bindings, defaultExchangeBinding(queues.primary)),
     ).toHaveLength(1);
     expect(matching(bindings, binding("order.created"))).toHaveLength(1);
-    expect(bindings.filter((item) => item.source === "service.events")).toEqual(
-      [expect.objectContaining(binding("order.created"))],
-    );
+    expect(
+      bindings.filter((item) => item["source"] === "service.events"),
+    ).toEqual([expect.objectContaining(binding("order.created"))]);
   } finally {
     await amqpConnection?.close();
     await rabbit.stop();
