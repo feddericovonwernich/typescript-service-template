@@ -133,6 +133,23 @@ test("the default pause ends early when the worker is stopped", async () => {
   expect(Date.now() - started).toBeLessThan(5000);
 });
 
+test("refuses a delay that is not a positive number", async () => {
+  const dispatchOne = vi.fn(async () => false);
+  for (const options of [
+    { idleDelayMs: 0 },
+    { idleDelayMs: -1 },
+    { idleDelayMs: Number.NaN },
+    { maxBackoffMs: 0 },
+    { maxBackoffMs: Number.POSITIVE_INFINITY },
+  ]) {
+    const name = Object.keys(options)[0] ?? "";
+    await expect(
+      runOutboxWorker(dispatchOne, new AbortController().signal, options),
+    ).rejects.toThrow(`${name} must be a positive number of milliseconds`);
+  }
+  expect(dispatchOne).not.toHaveBeenCalled();
+});
+
 test("a stopped worker does not dispatch", async () => {
   const stop = new AbortController();
   stop.abort();

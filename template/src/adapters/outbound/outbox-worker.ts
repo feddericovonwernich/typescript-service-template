@@ -3,9 +3,9 @@ import { metrics } from "@opentelemetry/api";
 import { UnroutableMessage } from "./rabbitmq/messaging.js";
 
 export interface OutboxWorkerOptions {
-  /** Pause after finding the outbox empty, and the first retry delay. */
+  /** Pause after finding the outbox empty, and the first retry delay. A positive, finite number. */
   idleDelayMs?: number;
-  /** Longest pause between retries of an unroutable event. */
+  /** Longest pause between retries of an unroutable event. A positive, finite number. */
   maxBackoffMs?: number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -30,6 +30,9 @@ export async function runOutboxWorker(
     sleep = pause,
   }: OutboxWorkerOptions = {},
 ): Promise<void> {
+  for (const [name, ms] of Object.entries({ idleDelayMs, maxBackoffMs }))
+    if (!Number.isFinite(ms) || ms <= 0)
+      throw new RangeError(`${name} must be a positive number of milliseconds`);
   const unroutable = metrics
     .getMeter("service-outbox")
     .createCounter("outbox.publish.unroutable");
