@@ -17,9 +17,7 @@ export interface WiredUseCase extends WiredUseCases {
 }
 
 /** The use cases wiredLike builds, keyed by name. */
-export interface WiredUseCases {
-  readonly [key: string]: WiredUseCase;
-}
+export type WiredUseCases = Readonly<Record<string, WiredUseCase>>;
 
 const rejecting = (path: string) => async (): Promise<never> => {
   throw new Error(`${path} is a stub`);

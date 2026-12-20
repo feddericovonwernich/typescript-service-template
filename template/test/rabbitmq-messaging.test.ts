@@ -170,7 +170,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       handle: async () => {
         throw new HandlerFailure(new Error("failure"));
       },
-      reportFailure: () => {},
+      reportFailure: () => undefined,
       publish,
     };
     await processDelivery(
@@ -291,7 +291,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       maxRetries: 1,
       services: {
         publish,
-        reportFailure: () => {},
+        reportFailure: () => undefined,
         handle: async () => {
           handled++;
           if (handled === 1) {

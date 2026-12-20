@@ -69,7 +69,12 @@ test("a real broker's management API answers what the fakes assume", async () =>
     });
     const channel = await amqpConnection.createConfirmChannel();
     const queues = queueNames("parity");
-    await declareTopology(channel, "parity", ["order.created"], async () => {});
+    await declareTopology(
+      channel,
+      "parity",
+      ["order.created"],
+      async () => undefined,
+    );
     const policy = await rabbit.exec([
       "rabbitmqctl",
       "set_policy",

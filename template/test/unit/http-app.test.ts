@@ -124,7 +124,7 @@ test("each request gets one span and one counted response", async () => {
 });
 
 test("the OpenAPI document describes both health endpoints", async () => {
-  const app = createApp(async () => {});
+  const app = createApp(async () => undefined);
   try {
     await app.ready();
     const document = app.swagger();

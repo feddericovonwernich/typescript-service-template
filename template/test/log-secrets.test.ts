@@ -192,7 +192,7 @@ test("service logs never contain credentials from its configuration", async () =
     for (const started of [service, failing]) {
       if (started?.child.exitCode === null) {
         started.child.kill("SIGKILL");
-        await waitForClose(started, 10_000).catch(() => {});
+        await waitForClose(started, 10_000).catch(() => undefined);
       }
     }
     await rabbit?.stop();

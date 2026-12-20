@@ -13,9 +13,18 @@ import type { EventMessage } from "../../src/application/messaging/contract.ts";
 import { HandlerFailure } from "../../src/application/messaging/ports.ts";
 
 const content = Buffer.from("event bytes");
-const message = (properties: Partial<MessageProperties> = {}) =>
+const message = (
+  overrides: Partial<MessageProperties> = {},
+): ConsumeMessage => {
   // Only the properties the consumer reads; amqplib fills in the rest.
-  ({
+  const properties: Partial<MessageProperties> = {
+    messageId: "m-1",
+    type: "order.created",
+    headers: { trace: "t-1" },
+    expiration: "60000",
+    ...overrides,
+  };
+  return {
     content,
     fields: {
       deliveryTag: 1,
@@ -24,14 +33,9 @@ const message = (properties: Partial<MessageProperties> = {}) =>
       routingKey: "order.created",
       consumerTag: "ctag",
     },
-    properties: {
-      messageId: "m-1",
-      type: "order.created",
-      headers: { trace: "t-1" },
-      expiration: "60000",
-      ...properties,
-    },
-  }) as ConsumeMessage;
+    properties: properties as MessageProperties,
+  };
+};
 const event: EventMessage = {
   id: "m-1",
   type: "order.created",
