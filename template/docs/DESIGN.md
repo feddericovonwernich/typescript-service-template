@@ -12,7 +12,7 @@ How this service is built, how its messaging works, and how to run and test it. 
 - **Outbound adapter:** something the service calls, such as PostgreSQL or the RabbitMQ publisher.
 - **Composition root:** the one place that creates the adapters and connects them to the use cases (`src/startup.ts` and `src/main.ts`).
 - **Unit of work:** what a use case can do inside one database transaction. Everything in it commits together or not at all.
-- **Outbox:** a table where the service writes events to publish, in the same transaction as the data change that caused them. A background dispatcher publishes them afterwards, so an event is never lost or sent for a change that rolled back.
+- **Outbox:** a table where the service writes events to publish, in the same transaction as the data change that caused them. A background dispatcher publishes them afterwards: an event is published only if its change committed, and at least once (sometimes twice).
 - **Inbox:** a table of message IDs already handled, so a message delivered twice changes data only once.
 - **At-least-once delivery:** every message arrives, but some may arrive more than once. Handlers must tolerate that (the inbox does most of the work).
 - **Retry queue and dead-letter queue:** where a message goes when its handler fails. The retry queue sends it back after a delay; after too many failures it goes to the dead-letter queue and stays there.
@@ -25,6 +25,7 @@ How this service is built, how its messaging works, and how to run and test it. 
 - **Container tests:** tests directly in `test/` that start real PostgreSQL and RabbitMQ in Docker (Testcontainers).
 - **Fakes:** in-memory stand-ins for PostgreSQL or RabbitMQ that the fast tests in `test/unit/` use.
 - **Fake contracts:** what the fakes assume about the real services (SQL, management API answers), kept in `test/contracts/` and checked against the real services by container tests.
+- **Contract mutation:** the `contract-mutation` check changes each value in `test/contracts/` and requires a container test to fail for every change, so a fake contract that no container test really checks is caught.
 - **Mutation testing:** a tool changes the code on purpose (a `>` becomes `>=`, a string becomes empty) and checks that some test fails. A change no test notices is a gap in the tests.
 
 ## Layers
@@ -59,6 +60,7 @@ flowchart LR
   write["Use case: data change<br/>+ outbox row, one transaction"] --> dispatcher["Outbox dispatcher"]
   dispatcher -->|"publish, type = routing key"| exchange{{"service.events<br/>topic exchange"}}
   exchange -->|"binding per event type"| primary["service.IDENTITY.messages"]
+  primary -->|"malformed"| dead
   primary --> handler["Consumer: inbox claim<br/>+ handler, one transaction"]
   handler -->|"fails, up to 3 times"| retry["…messages.retry<br/>(1 s delay)"]
   retry --> primary
@@ -70,13 +72,13 @@ flowchart LR
 
 **Publishing.** A use case writes its data and an outbox row in one PostgreSQL transaction. The dispatcher publishes pending rows and marks a row sent only after RabbitMQ confirms it. A crash between the two can send an event twice, never zero times.
 
-**Consuming.** The consumer claims the message ID in the inbox and runs the handler in one transaction, commits, and only then acknowledges the message. A duplicate is acknowledged without running the handler again. A failed handler rolls back; the message goes to the retry queue and comes back after one second, up to three times, then to the dead-letter queue. Delivery is at least once, so handlers must be idempotent.
+**Consuming.** The consumer claims the message ID in the inbox and runs the handler in one transaction, commits, and only then acknowledges the message. A duplicate is acknowledged without running the handler again. A failed handler rolls back; the message goes to the retry queue and comes back after one second, up to three times, then to the dead-letter queue. A malformed message (an invalid ID, type or retry count) goes straight to the dead-letter queue. A failure outside the handler, such as a lost database connection, stops the consumer and the service instead of retrying. Delivery is at least once, so handlers must be idempotent.
 
 **Broker setup.** Before the service starts, RabbitMQ must have a policy on the service's quorum retry queue with `dead-letter-strategy=at-least-once`, `overflow=reject-publish` and an empty `dead-letter-exchange`, and the `stream_queue` feature flag must be enabled. On startup the service checks these through the management API, and refuses to start without them rather than fall back to RabbitMQ's default at-most-once dead-lettering, which can lose messages. [Run it locally](#run-it-locally) shows the commands. The management endpoint must address the same RabbitMQ cluster and virtual host as AMQP, with permission to read cluster and queue metadata.
 
 **Subscriptions.** `SERVICE_EVENT_BINDINGS` lists the event types (topic patterns) this service's queue is bound to. RabbitMQ is not an event log: a service that was not bound when an event was published never receives it.
 
-**Every published event type needs a subscriber.** Publishing is _mandatory_: if no queue at all is bound to an event's type, RabbitMQ returns it, and the service stops with `Service failed: Error`. The event stays in the outbox and is sent once a subscriber's queue is bound. So start (or bind) the subscribers of an event type before the producer emits it. Mandatory publishing only detects _no_ queue; it cannot tell that one particular subscriber is missing while another is bound.
+**Every published event type needs a subscriber.** Publishing is _mandatory_: if no queue at all is bound to an event's type, RabbitMQ returns it, and the service stops with `Service failed: Error`. The event stays in the outbox and is sent when the service starts again after a subscriber's queue is bound. So start (or bind) the subscribers of an event type before the producer emits it. Mandatory publishing only detects _no_ queue; it cannot tell that one particular subscriber is missing while another is bound.
 
 **Changing subscriptions.** Stop the old replicas first, and change one service's topology at a time: the management check and the binding are not atomic. Remove stale `service.events` bindings of this service's queue explicitly before starting the new configuration; the service refuses to start with unexpected bindings rather than delete them itself.
 
@@ -122,13 +124,15 @@ The fakes take their SQL and RabbitMQ management answers from `test/contracts/`,
 
 There are also two different mutation tests, and they answer different questions:
 
-|                 | Production-code mutation                              | Contract mutation                                               |
-| --------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
-| Question        | Would the tests notice a bug in the code?             | Would the container tests notice if a fake contract were wrong? |
-| What it changes | Every file in `src/`                                  | The values in `test/contracts/`                                 |
-| Tests it runs   | `test/unit/` only                                     | The container tests that import a contract                      |
-| When            | The `mutation` workflow, started by hand (it is slow) | The `contract-mutation` check, on every PR                      |
-| Passes when     | At least 80% of changes are caught                    | Every change is caught                                          |
+|                 | Production-code mutation                                         | Contract mutation                                               |
+| --------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| Question        | Would the tests notice a bug in the code?                        | Would the container tests notice if a fake contract were wrong? |
+| What it changes | The hand-written code in `src/` (not `src/contracts/generated/`) | The values in `test/contracts/`                                 |
+| Tests it runs   | `test/unit/` only                                                | The container tests that import a contract                      |
+| When            | The `mutation` workflow, started by hand (it is slow)            | The `contract-mutation` check, on every PR and push to `main`   |
+| Passes when     | At least 80% of changes are caught                               | Every change is caught                                          |
+
+Neither proves the tests are complete: Stryker makes a fixed set of changes, and it does not change plain numbers, for example.
 
 ```mermaid
 flowchart LR

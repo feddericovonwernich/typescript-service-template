@@ -2,10 +2,10 @@
 
 This guide walks through a small feature, from contract to tests, to show where each piece goes. The example service takes orders:
 
-- `POST /orders` validates an order, stores it, and publishes an `orders.order-placed` event, in one transaction.
+- `POST /orders` validates an order, then stores it together with an `orders.order-placed` event in its outbox, in one transaction. The outbox dispatcher publishes the event to RabbitMQ afterwards.
 - When the billing service publishes `billing.payment-confirmed`, this service marks the order paid.
 
-The code below was built in a freshly generated service, where it passes the typecheck, lint, the guards and the [central quality gate](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md). Replace the names with your own. [The service design](DESIGN.md) explains the terms used here.
+The code below was built in a freshly generated service, where it passes the typecheck, lint, formatting, the guards, contract mutation and the [central quality gate](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md). Replace the names with your own. [The service design](DESIGN.md) explains the terms used here.
 
 ## 1. Define the events
 
@@ -70,12 +70,17 @@ export interface Order {
   quantity: number;
 }
 
+// The largest quantity the orders table (integer) and the event (int32) can hold.
+export const MAX_QUANTITY = 2147483647;
+
 export class InvalidOrder extends Error {}
 
 export function newOrder(id: string, item: string, quantity: number): Order {
   if (!item.trim()) throw new InvalidOrder("An order needs an item");
-  if (!Number.isInteger(quantity) || quantity < 1) {
-    throw new InvalidOrder("Quantity must be a positive integer");
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
+    throw new InvalidOrder(
+      `Quantity must be a whole number from 1 to ${String(MAX_QUANTITY)}`,
+    );
   }
   return { id, item, quantity };
 }
@@ -104,7 +109,7 @@ export interface Transactions<UnitOfWork> {
 }
 ```
 
-Placing an order saves it and publishes its event in the same transaction, through the outbox, so the event is sent if and only if the order was stored:
+Placing an order saves it and writes its event to the outbox in the same transaction. If the transaction fails, neither is kept. If it commits, the dispatcher publishes the event afterwards, at least once:
 
 `src/application/orders/place-order.ts`:
 
@@ -141,7 +146,7 @@ export async function placeOrder(
 }
 ```
 
-The event handler is a `MessageHandler`. The consumer gives it a unit of work bound to the same transaction that records the message in the inbox, so a redelivered message has no effect. A handler that throws sends the message to the retry queue, and finally to the dead-letter queue:
+The event handler is a `MessageHandler`. The consumer gives it a unit of work bound to the same transaction that records the message in the inbox, so a redelivered message has no effect. A handler that throws rolls that transaction back and sends the message to the retry queue, and after three retries to the dead-letter queue:
 
 `src/application/orders/payment-confirmed.ts`:
 
@@ -164,7 +169,7 @@ export const paymentConfirmed: MessageHandler<OrdersUnitOfWork> = {
 
 ## 5. Implement the ports (outbound adapter)
 
-The PostgreSQL adapter implements the ports. Publishing goes through `enqueue`, which writes the outbox row in the caller's transaction.
+The PostgreSQL adapter implements the ports. Publishing goes through `enqueue`, which writes the outbox row in the caller's transaction. `markPaid` throws when no order matched, so a payment for an unknown order is retried and dead-lettered instead of being acknowledged with nothing paid.
 
 `src/adapters/outbound/postgres/orders.ts`:
 
@@ -187,16 +192,21 @@ export function bindOrdersUnitOfWork(
       );
     },
     async markPaid(orderId) {
-      await client.query("UPDATE orders SET paid = true WHERE id = $1", [
-        orderId,
-      ]);
+      const result = await client.query(
+        "UPDATE orders SET paid = true WHERE id = $1",
+        [orderId],
+      );
+      // Throwing rolls back the inbox claim, so the message is retried and then dead-lettered
+      // instead of being acknowledged with nothing paid.
+      if (result.rowCount !== 1)
+        throw new Error(`No order ${orderId} to mark paid`);
     },
     publish: (event) => enqueue(client, event),
   };
 }
 
 export function postgresTransactions(
-  pool: Pool,
+  pool: Pick<Pool, "connect">,
 ): Transactions<OrdersUnitOfWork> {
   return {
     async run(work) {
@@ -219,13 +229,17 @@ export function postgresTransactions(
 
 ## 6. Add the HTTP route (inbound adapter)
 
-The route validates the request with a JSON schema (which also becomes the OpenAPI description) and calls the use case. It receives the use case as a function, so it never imports the database adapter.
+The route validates the request with a JSON schema, which also becomes the OpenAPI description, and calls the use case. It receives the use case as a function, so it never imports the database adapter. A rule the domain refuses becomes a 400, not a 500.
 
 `src/adapters/inbound/http/orders.ts`:
 
 ```ts
 import type { FastifyPluginCallback } from "fastify";
-import type { Order } from "../../../domain/order.js";
+import {
+  InvalidOrder,
+  MAX_QUANTITY,
+  type Order,
+} from "../../../domain/order.js";
 
 export function orderRoutes(
   placeOrder: (input: { item: string; quantity: number }) => Promise<Order>,
@@ -240,8 +254,8 @@ export function orderRoutes(
             required: ["item", "quantity"],
             additionalProperties: false,
             properties: {
-              item: { type: "string", minLength: 1 },
-              quantity: { type: "integer", minimum: 1 },
+              item: { type: "string", pattern: "\\S" },
+              quantity: { type: "integer", minimum: 1, maximum: MAX_QUANTITY },
             },
           },
           response: {
@@ -250,12 +264,24 @@ export function orderRoutes(
               required: ["id"],
               properties: { id: { type: "string" } },
             },
+            400: {
+              type: "object",
+              required: ["message"],
+              properties: { message: { type: "string" } },
+            },
           },
         },
       },
       async (request, reply) => {
-        const order = await placeOrder(request.body);
-        return reply.code(201).send({ id: order.id });
+        try {
+          const order = await placeOrder(request.body);
+          return await reply.code(201).send({ id: order.id });
+        } catch (error) {
+          if (error instanceof InvalidOrder) {
+            return reply.code(400).send({ message: error.message });
+          }
+          throw error;
+        }
       },
     );
     done();
@@ -263,35 +289,55 @@ export function orderRoutes(
 }
 ```
 
-`createApp` in `src/app.ts` serves only the health routes. Let it take feature routes too:
+`createApp` in `src/app.ts` serves only the health routes. Register the feature's routes there **always**, and pass in only the use cases they call. The quality gate builds the OpenAPI description by calling `createApp` with no use cases, and compares it with the base branch; a route registered only when wired would be missing from that check. Without wiring, the route answers 500.
 
 ```ts
-import Fastify, { type FastifyPluginCallback } from "fastify";
+import swagger from "@fastify/swagger";
+import { metrics, trace, type Span } from "@opentelemetry/api";
+import Fastify from "fastify";
+import { orderRoutes } from "./adapters/inbound/http/orders.js";
+import type { Order } from "./domain/order.js";
+
+// The use cases the HTTP routes call. The routes are always registered, so the OpenAPI
+// description includes them even when nothing is wired, as when the quality gate generates it.
+export interface UseCases {
+  placeOrder: (input: { item: string; quantity: number }) => Promise<Order>;
+}
+
+const unwired: UseCases = {
+  placeOrder: () => Promise.reject(new Error("placeOrder is not wired")),
+};
 
 export function createApp(
   checkReadiness: () => Promise<void>,
-  features: FastifyPluginCallback[] = [],
+  useCases: UseCases = unwired,
 ) {
-  // ... unchanged ...
-  for (const feature of features) void app.register(feature);
+  // ... the health routes, unchanged ...
+  void app.register(orderRoutes(useCases.placeOrder));
   return app;
 }
 ```
 
+`test/unit/http-app.test.mjs` checks the exact list of paths in the OpenAPI description. Add `"/orders"` to it.
+
 ## 7. Wire it up (composition root)
 
-`src/startup.ts` creates the database pool, so it connects the route to the use case and the adapter. In `runService`, pass the route to `createApp`:
+`src/startup.ts` creates the database pool, so it connects the use case to the adapter. In `runService`, pass the use cases to `createApp`:
 
 ```ts
-import { orderRoutes } from "./adapters/inbound/http/orders.js";
 import { postgresTransactions } from "./adapters/outbound/postgres/orders.js";
 import { placeOrder } from "./application/orders/place-order.js";
 
 // in runService:
-app = createApp(async () => {
-  await pool.query("SELECT 1");
-  await activeChannel.checkQueue(queueNames(config.identity).primary);
-}, [orderRoutes((input) => placeOrder(postgresTransactions(pool), input))]);
+app = createApp(
+  async () => {
+    await pool.query("SELECT 1");
+    await activeChannel.checkQueue(queueNames(config.identity).primary);
+  },
+  {
+    placeOrder: (input) => placeOrder(postgresTransactions(pool), input),
+  },
+);
 ```
 
 `src/main.ts` turns on consuming by passing a `ConsumerConfig` (the handler, and how to build its unit of work from the transaction's client) as the third argument to `runService`:
@@ -309,11 +355,11 @@ await runService(config, stop.signal, {
 Then configure the messaging:
 
 - Subscribe to the consumed event with `SERVICE_EVENT_BINDINGS=billing.payment-confirmed`.
-- **Make sure something subscribes to `orders.order-placed` before this service publishes one.** Publishing is mandatory: with no queue bound to the type, the service stops with `Service failed: Error` and the event waits in the outbox. See [Messaging](DESIGN.md#messaging).
+- **Make sure something subscribes to `orders.order-placed` before this service publishes one.** Publishing is mandatory: with no queue bound to the type, the service stops with `Service failed: Error`, the event waits in the outbox, and it is sent when the service starts again after a queue is bound. See [Messaging](DESIGN.md#messaging) and [Try it locally](#try-it-locally) below.
 
 ## 8. Test it
 
-Write both kinds of tests. The quality gate needs the container tests to cover the adapters, and mutation testing runs only the unit tests, so the business code needs unit tests too.
+Write both kinds of tests. The quality gate needs the container tests to cover the adapters, and mutation testing runs only the unit tests, so every file you add, adapters included, needs unit tests too.
 
 **Unit tests** go in `test/unit/` and never start containers. Test the rules directly:
 
@@ -321,17 +367,23 @@ Write both kinds of tests. The quality gate needs the container tests to cover t
 
 ```js
 import { expect, test } from "vitest";
-import { InvalidOrder, newOrder } from "../../src/domain/order.ts";
+import {
+  InvalidOrder,
+  MAX_QUANTITY,
+  newOrder,
+} from "../../src/domain/order.ts";
 
-test("an order needs an item and a positive whole quantity", () => {
+test("an order needs an item and a whole quantity within range", () => {
   expect(newOrder("o-1", "book", 2)).toEqual({
     id: "o-1",
     item: "book",
     quantity: 2,
   });
+  expect(newOrder("o-1", "book", MAX_QUANTITY).quantity).toBe(MAX_QUANTITY);
   expect(() => newOrder("o-1", " ", 1)).toThrow(InvalidOrder);
   expect(() => newOrder("o-1", "book", 0)).toThrow(InvalidOrder);
   expect(() => newOrder("o-1", "book", 1.5)).toThrow(InvalidOrder);
+  expect(() => newOrder("o-1", "book", MAX_QUANTITY + 1)).toThrow(InvalidOrder);
 });
 ```
 
@@ -426,40 +478,142 @@ Test the route with a fake use case, through `app.inject` (no server or network)
 ```js
 import { expect, test } from "vitest";
 import { createApp } from "../../src/app.ts";
-import { orderRoutes } from "../../src/adapters/inbound/http/orders.ts";
+import { InvalidOrder } from "../../src/domain/order.ts";
+
+const ready = async () => undefined;
 
 test("POST /orders validates the body and returns the new order's id", async () => {
   const placed = [];
-  const app = createApp(
-    async () => undefined,
-    [
-      orderRoutes(async (input) => {
-        placed.push(input);
-        return { id: "o-1", ...input };
-      }),
-    ],
-  );
-  const created = await app.inject({
-    method: "POST",
-    url: "/orders",
-    payload: { item: "book", quantity: 2 },
+  const app = createApp(ready, {
+    placeOrder: async (input) => {
+      placed.push(input);
+      return { id: "o-1", ...input };
+    },
   });
+  const post = (payload) =>
+    app.inject({ method: "POST", url: "/orders", payload });
+  const created = await post({ item: "book", quantity: 2 });
   expect(created.statusCode).toBe(201);
   expect(created.json()).toEqual({ id: "o-1" });
-  const invalid = await app.inject({
+  for (const invalid of [
+    { item: "book", quantity: 0 },
+    { item: "book", quantity: 2147483648 },
+    { item: " ", quantity: 1 },
+    { item: "book" },
+  ]) {
+    expect((await post(invalid)).statusCode).toBe(400);
+  }
+  expect(placed).toEqual([{ item: "book", quantity: 2 }]);
+  await app.close();
+});
+
+test("a rule the domain refuses answers 400 with its message", async () => {
+  const app = createApp(ready, {
+    placeOrder: async () => {
+      throw new InvalidOrder("Not today");
+    },
+  });
+  const response = await app.inject({
     method: "POST",
     url: "/orders",
-    payload: { item: "book", quantity: 0 },
+    payload: { item: "book", quantity: 1 },
   });
-  expect(invalid.statusCode).toBe(400);
-  expect(placed).toEqual([{ item: "book", quantity: 2 }]);
+  expect(response.statusCode).toBe(400);
+  expect(response.json()).toEqual({ message: "Not today" });
+  await app.close();
+});
+
+test("the route is in the OpenAPI description even when nothing is wired", async () => {
+  const app = createApp(ready);
+  await app.ready();
+  expect(app.swagger().paths["/orders"].post).toBeDefined();
+  const response = await app.inject({
+    method: "POST",
+    url: "/orders",
+    payload: { item: "book", quantity: 1 },
+  });
+  expect(response.statusCode).toBe(500);
   await app.close();
 });
 ```
 
-These fakes stand in for the use case, not for PostgreSQL, so they contain no SQL. A fake that does imitate PostgreSQL or the RabbitMQ management API must take its SQL and answers from `test/contracts/`, and a container test must check those against the real service. The `fake-contracts-verified` guard refuses it otherwise ([the guard history](../guards/HISTORY.md) explains how).
+**A fake that imitates PostgreSQL needs a contract.** To unit-test the adapter, a fake pg client records the statements it receives. The SQL it expects must not be written inline: the `fake-contracts-verified` guard requires it to come from a module in `test/contracts/`, which a container test checks against the real database:
 
-**A container test** goes directly in `test/`. It starts a real PostgreSQL, runs the migrations, and goes through the real route, use case and adapter, including the rollback and the event handler:
+`test/contracts/orders.mjs`:
+
+```js
+// The SQL the orders adapter sends. test/unit/orders-adapter.test.mjs expects the adapter to send
+// exactly these statements to its fake client; test/orders.test.mjs prepares each one against the
+// real, migrated schema. Change a statement here and in the adapter together.
+export const ordersSql = {
+  saveOrder: "INSERT INTO orders (id, item, quantity) VALUES ($1, $2, $3)",
+  markPaid: "UPDATE orders SET paid = true WHERE id = $1",
+};
+```
+
+`test/unit/orders-adapter.test.mjs`:
+
+```js
+import { expect, test, vi } from "vitest";
+import {
+  bindOrdersUnitOfWork,
+  postgresTransactions,
+} from "../../src/adapters/outbound/postgres/orders.ts";
+import { ordersSql } from "../contracts/orders.mjs";
+import { sql } from "../contracts/postgres.mjs";
+
+// A fake pg client that records each statement and answers with rowCount.
+function database(rowCount = 1) {
+  const log = [];
+  const client = {
+    query: vi.fn(async (text, params) => {
+      log.push(params === undefined ? [text] : [text, params]);
+      return { rows: [], rowCount };
+    }),
+    release: vi.fn(() => log.push(["release"])),
+  };
+  return { log, client, pool: { connect: vi.fn(async () => client) } };
+}
+
+test("saving, paying and publishing send the contract's statements", async () => {
+  const { log, client } = database();
+  const unitOfWork = bindOrdersUnitOfWork(client);
+  const payload = Buffer.from("event bytes");
+  await unitOfWork.saveOrder({ id: "o-1", item: "book", quantity: 2 });
+  await unitOfWork.markPaid("o-1");
+  await unitOfWork.publish({ id: "m-1", type: "orders.order-placed", payload });
+  expect(log).toEqual([
+    [ordersSql.saveOrder, ["o-1", "book", 2]],
+    [ordersSql.markPaid, ["o-1"]],
+    [sql.enqueue, ["m-1", "orders.order-placed", payload]],
+  ]);
+});
+
+test("paying an order that does not exist fails", async () => {
+  const { client } = database(0);
+  await expect(bindOrdersUnitOfWork(client).markPaid("o-9")).rejects.toThrow(
+    "No order o-9 to mark paid",
+  );
+});
+
+test("a transaction commits work that succeeds and rolls back work that fails", async () => {
+  const committed = database();
+  await expect(
+    postgresTransactions(committed.pool).run(async () => "done"),
+  ).resolves.toBe("done");
+  expect(committed.log).toEqual([["BEGIN"], ["COMMIT"], ["release"]]);
+
+  const rolledBack = database();
+  await expect(
+    postgresTransactions(rolledBack.pool).run(async () => {
+      throw new Error("work failed");
+    }),
+  ).rejects.toThrow("work failed");
+  expect(rolledBack.log).toEqual([["BEGIN"], ["ROLLBACK"], ["release"]]);
+});
+```
+
+**A container test** goes directly in `test/`. It starts a real PostgreSQL, runs the migrations, prepares each statement of the contract against the real schema, and goes through the real route, use case and adapter, including a rollback, a payment, and a payment for an unknown order:
 
 `test/orders.test.mjs`:
 
@@ -471,7 +625,6 @@ import { runner } from "node-pg-migrate";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app.ts";
-import { orderRoutes } from "../src/adapters/inbound/http/orders.ts";
 import {
   bindOrdersUnitOfWork,
   postgresTransactions,
@@ -480,6 +633,7 @@ import { inInboxTransaction } from "../src/adapters/outbound/postgres/messaging.
 import { placeOrder } from "../src/application/orders/place-order.ts";
 import { paymentConfirmed } from "../src/application/orders/payment-confirmed.ts";
 import { PaymentConfirmedSchema } from "../src/contracts/generated/billing/v1/payments_pb.ts";
+import { ordersSql } from "./contracts/orders.mjs";
 
 test("an order placed over HTTP is stored with its event, and a payment marks it paid", async () => {
   const postgres = await new PostgreSqlContainer(
@@ -494,11 +648,15 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
       migrationsTable: "service_migrations",
       log: () => undefined,
     });
+    // The fakes in test/unit/ expect exactly these statements; prepare each against the real schema.
+    expect(Object.keys(ordersSql)).toEqual(["saveOrder", "markPaid"]);
+    for (const [name, text] of Object.entries(ordersSql)) {
+      await pool.query(`PREPARE orders_${name} AS ${text}`);
+    }
     const transactions = postgresTransactions(pool);
-    const app = createApp(
-      async () => undefined,
-      [orderRoutes((input) => placeOrder(transactions, input))],
-    );
+    const app = createApp(async () => undefined, {
+      placeOrder: (input) => placeOrder(transactions, input),
+    });
     const response = await app.inject({
       method: "POST",
       url: "/orders",
@@ -547,6 +705,27 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
       id,
     ]);
     expect(paid.rows).toEqual([{ paid: true }]);
+
+    // A payment for an unknown order fails, so its inbox claim rolls back and it can be retried.
+    const unknown = {
+      ...event,
+      id: "payment-2",
+      payload: Buffer.from(
+        toBinary(
+          PaymentConfirmedSchema,
+          create(PaymentConfirmedSchema, { orderId: "missing" }),
+        ),
+      ),
+    };
+    await expect(
+      inInboxTransaction(pool, unknown, (client, message) =>
+        paymentConfirmed.handle(message, bindOrdersUnitOfWork(client)),
+      ),
+    ).rejects.toThrow("Message handler failed");
+    const claims = await pool.query(
+      "SELECT id FROM message_inbox WHERE id = 'payment-2'",
+    );
+    expect(claims.rows).toEqual([]);
   } finally {
     await pool.end();
     await postgres.stop();
@@ -554,12 +733,17 @@ test("an order placed over HTTP is stored with its event, and a payment marks it
 });
 ```
 
+The `contract-mutation` check then changes each value in `test/contracts/orders.mjs` and requires this container test to fail for every change, so a contract it imports but does not really check is caught. Run it locally with `pnpm run test:contract-mutation`.
+
 ## 9. Check it
 
 ```sh
 pnpm run typecheck
-pnpm test                 # unit and container tests (needs Docker)
-python3 guards/run.py     # guards, their checks, then the tests
+pnpm run lint
+pnpm exec prettier --write .            # pnpm run format only checks
+pnpm test                               # unit and container tests (needs Docker)
+pnpm run test:contract-mutation         # needs Docker
+python3 guards/run.py                   # guards, their checks, then the tests
 ```
 
 The pre-commit hook and the pull request then run the full quality gate. The most common refusals while adding a feature:
@@ -568,4 +752,32 @@ The pre-commit hook and the pull request then run the full quality gate. The mos
 - **A file in the wrong place** (`layout`): the allowed folders are in `guards/config.json`.
 - **Adapters not covered by container tests:** every file in `src/adapters/` must run in a container test, not only in unit tests.
 - **Inline SQL in a fake** (`fake-contracts-verified`): move it to `test/contracts/` and check it in a container test.
+- **A contract value no container test really checks** (`contract-mutation`): add the assertion that fails when the value is wrong.
 - **A breaking contract change:** a removed or renumbered Protobuf field, or an incompatible HTTP schema change. Add a new version instead.
+
+## Try it locally
+
+Start PostgreSQL and RabbitMQ and set the environment as in [Run it locally](DESIGN.md#run-it-locally), and also subscribe to the billing event:
+
+```sh
+export SERVICE_EVENT_BINDINGS=billing.payment-confirmed
+pnpm run build
+pnpm start
+```
+
+No other service subscribes to `orders.order-placed` on your machine, so bind a throwaway queue to it once the service has started (it creates the `service.events` exchange):
+
+```sh
+curl -sf -u guest:guest -X PUT -H 'content-type: application/json' -d '{"durable":true}' \
+  http://127.0.0.1:15672/api/queues/%2F/local-orders-sink
+curl -sf -u guest:guest -X POST -H 'content-type: application/json' -d '{"routing_key":"orders.order-placed"}' \
+  http://127.0.0.1:15672/api/bindings/%2F/e/service.events/q/local-orders-sink
+```
+
+Then place an order:
+
+```sh
+curl -s -H 'content-type: application/json' -d '{"item":"book","quantity":2}' http://127.0.0.1:8080/orders
+```
+
+It answers `{"id":"…"}` with status 201, and the event appears in `local-orders-sink` (`docker exec local-rabbitmq rabbitmqctl list_queues name messages`). If you placed an order before binding the queue, the service stopped; start it again and it sends the waiting event.
