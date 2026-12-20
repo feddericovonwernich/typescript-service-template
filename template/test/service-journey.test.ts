@@ -128,7 +128,9 @@ test("a running service migrates, reports readiness, and delivers an outbox even
     }
     await channel.assertExchange("service.events", "topic", { durable: true });
     await channel.assertQueue("service.billing.messages", { durable: true });
-    const consumer: ConsumerConfig<{ record(id: string): Promise<unknown> }> = {
+    const consumer: ConsumerConfig<{
+      record: (id: string) => Promise<unknown>;
+    }> = {
       bindUnitOfWork: (client) => ({
         record: (id) =>
           client.query("INSERT INTO journey_effects (id) VALUES ($1)", [id]),
@@ -278,7 +280,7 @@ test("a running service migrates, reports readiness, and delivers an outbox even
     }
   }
   // Thrown after finally (a throw inside it would hide the test's own error).
-  if (cleanupErrors.length)
+  if (cleanupErrors.length > 0)
     throw new AggregateError(cleanupErrors, "Test cleanup failed");
   // The service's catch callback can set failure at any await, as during the
   // stop in finally; a read through a function keeps TypeScript from assuming

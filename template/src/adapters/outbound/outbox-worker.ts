@@ -3,9 +3,9 @@ import { metrics } from "@opentelemetry/api";
 import { UnroutableMessage } from "./rabbitmq/messaging.js";
 
 export interface OutboxWorkerOptions {
-  /** Pause after finding the outbox empty, and the first retry delay. */
+  /** Pause after finding the outbox empty, and the first retry delay. A positive, finite number. */
   idleDelayMs?: number;
-  /** Longest pause between retries of an unroutable event. */
+  /** Longest pause between retries of an unroutable event. A positive, finite number. */
   maxBackoffMs?: number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -30,6 +30,9 @@ export async function runOutboxWorker(
     sleep = pause,
   }: OutboxWorkerOptions = {},
 ): Promise<void> {
+  for (const [name, ms] of Object.entries({ idleDelayMs, maxBackoffMs }))
+    if (!Number.isFinite(ms) || ms <= 0)
+      throw new RangeError(`${name} must be a positive number of milliseconds`);
   const unroutable = metrics
     .getMeter("service-outbox")
     .createCounter("outbox.publish.unroutable");
@@ -41,13 +44,13 @@ export async function runOutboxWorker(
       backoff = 0;
     } catch (error) {
       if (!(error instanceof UnroutableMessage)) throw error;
-      backoff = Math.min(backoff ? backoff * 2 : idleDelayMs, maxBackoffMs);
+      backoff = Math.min(backoff > 0 ? backoff * 2 : idleDelayMs, maxBackoffMs);
       wait = backoff;
       unroutable.add(1, { "messaging.rabbitmq.routing_key": error.routingKey });
       console.error(
         `Outbox event ${error.messageId ?? "(no ID)"} is waiting: ${error.message}. It stays in the outbox and is retried in ${String(wait)} ms.`,
       );
     }
-    if (wait) await sleep(wait, signal);
+    if (wait > 0) await sleep(wait, signal);
   }
 }

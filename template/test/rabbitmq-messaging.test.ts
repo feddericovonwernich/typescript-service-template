@@ -182,7 +182,7 @@ test("routing, policy, retry and redrive preserve event bytes", async () => {
       verifySafety,
     );
     let retried: GetMessage | false = false;
-    for (let i = 0; i < 30 && !retried; i++) {
+    for (let i = 0; i < 30 && retried === false; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       retried = await channel.get("service.inventory.messages", {
         noAck: false,

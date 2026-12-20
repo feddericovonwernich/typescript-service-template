@@ -18,14 +18,15 @@ function requiredUrl(
   protocols: readonly string[],
 ): string {
   const value = env[name];
-  if (!value) throw new Error(`${name} is required`);
+  if (value === undefined || value === "")
+    throw new Error(`${name} is required`);
   let url: URL;
   try {
     url = new URL(value);
   } catch {
     throw new Error(`${name} must be a valid URL`);
   }
-  if (!protocols.includes(url.protocol) || !url.hostname) {
+  if (!protocols.includes(url.protocol) || url.hostname === "") {
     throw new Error(`${name} has an unsupported URL`);
   }
   return value;
@@ -33,7 +34,7 @@ function requiredUrl(
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const host = env.SERVICE_HOST ?? "0.0.0.0";
-  if (!host.trim()) throw new Error("SERVICE_HOST must not be empty");
+  if (host.trim() === "") throw new Error("SERVICE_HOST must not be empty");
   const rawPort = env.SERVICE_PORT ?? "8080";
   const port = Number(rawPort);
   if (
@@ -59,13 +60,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (identity.length > 214 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(identity)) {
     throw new Error("SERVICE_IDENTITY must be a valid service name");
   }
-  const eventBindings = env.SERVICE_EVENT_BINDINGS
-    ? env.SERVICE_EVENT_BINDINGS.split(",").map((binding) => binding.trim())
-    : [];
+  const rawBindings = env.SERVICE_EVENT_BINDINGS ?? "";
+  const eventBindings =
+    rawBindings === ""
+      ? []
+      : rawBindings.split(",").map((binding) => binding.trim());
   if (
     eventBindings.some(
       (binding) =>
-        !binding ||
+        binding === "" ||
         binding.includes("\0") ||
         Buffer.byteLength(binding, "utf8") > 255,
     )
@@ -79,11 +82,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const pathname = new URL(rabbitmqUrl).pathname;
   let rabbitmqVhost: string;
   try {
-    rabbitmqVhost = pathname ? decodeURIComponent(pathname.slice(1)) : "/";
+    rabbitmqVhost =
+      pathname === "" ? "/" : decodeURIComponent(pathname.slice(1));
   } catch {
     throw new Error("SERVICE_RABBITMQ_URL has an invalid virtual host");
   }
-  if (!rabbitmqVhost) {
+  if (rabbitmqVhost === "") {
     throw new Error("SERVICE_RABBITMQ_URL has an empty virtual host");
   }
   return {

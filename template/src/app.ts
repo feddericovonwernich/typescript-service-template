@@ -1,6 +1,6 @@
 import swagger from "@fastify/swagger";
 import { metrics, trace, type Span } from "@opentelemetry/api";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import {
   featureRoutes,
   unwired,
@@ -15,7 +15,7 @@ import {
 export function createApp(
   checkReadiness: () => Promise<void>,
   useCases: UseCases = unwired,
-) {
+): FastifyInstance {
   const app = Fastify({ logger: true });
   const spans = new WeakMap<object, Span>();
   const tracer = trace.getTracer("service-http");
