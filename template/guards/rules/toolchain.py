@@ -1,40 +1,55 @@
 """toolchain-config-not-loosened: with a base, the lint and compiler configuration only loosens on record.
 
-The base's eslint.config.mjs, tsconfig.json and tsconfig.test.json are copied to a temporary
-folder whose node_modules links to the installed packages, and resolved, as the
-current ones are, by toolchain_facts.mjs: ESLint's own calculateConfigForFile and isPathIgnored for
-every lintable file of the current tree, and TypeScript's own parser for each tsconfig, extends
-included. Loosening means a file ESLint no longer lints, a rule turned off, downgraded or dropped, a
-rule's options changed (in either direction: they are compared as data), a weaker report of unused
-disable directives, inline configuration newly allowed, a strictness flag turned off, or a tsconfig
-that covers less (an include entry dropped, an exclude entry or file dropped or added) or is gone.
+The base revision's tree (everything Git tracks under the root) is extracted to a temporary folder
+whose node_modules links to the installed packages, and both trees are resolved the same way by
+toolchain_facts.mjs: ESLint's own lookup (nested config files included) for every lintable file of
+the current tree, and TypeScript's own parser for tsconfig.json and tsconfig.test.json, extends
+included. Loosening means:
+- a file ESLint no longer lints, a new global ignore pattern (even one no file matches yet), or a
+  new ESLint configuration file besides the root eslint.config.mjs;
+- a rule turned off, downgraded or dropped, or its options changed (in either direction: they are
+  compared as data);
+- other per-file ESLint settings changed: language options (parser, project), settings or the
+  processor, or a plugin removed;
+- weaker reporting of unused disable directives or inline configs, or inline configuration newly
+  allowed;
+- any compiler option changed other than a strictness flag turned on (noCheck, paths, types, outDir
+  and the rest), and a strictness flag turned off;
+- a tsconfig whose include or files lose an entry, whose exclude gains one, or that is gone;
+- a base whose configuration cannot be resolved.
 Each needs a new valid `- **Changed:** <change>, <date>, <what and why>` line in this rule's
 history entry. Without a base nothing is compared.
 """
+import io
 import json
 import os
 from pathlib import Path
-import shutil
+import re
 import subprocess
+import tarfile
 import tempfile
 
-from .kit import Rule, base_path, git, owned_files, read, text_at_base
+from .kit import Rule, base_path, git, owned_files, read, repository_paths, text_at_base
 from .settings import changed_lines, recorded
 
 RULE_ID = 'toolchain-config-not-loosened'
 FACTS = Path(__file__).resolve().parent / 'toolchain_facts.mjs'
-FILES = ('eslint.config.mjs', 'tsconfig.json', 'tsconfig.test.json')
+WHERE = 'eslint.config.mjs'
+CONFIGS = (WHERE, 'tsconfig.json', 'tsconfig.test.json')
+NESTED = re.compile(r'(?:^|/)eslint\.config\.(?:js|mjs|cjs|ts|mts|cts)$')
 LINTED = {'.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'}
+SAFE = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}  # Python 3.12+ (and backports)
 STRICT_FAMILY = ('noImplicitAny', 'noImplicitThis', 'strictNullChecks', 'strictFunctionTypes',
                  'strictBindCallApply', 'strictPropertyInitialization', 'strictBuiltinIteratorReturn',
                  'useUnknownInCatchVariables', 'alwaysStrict')
 STRICT_ON = ('strict', 'noUncheckedIndexedAccess', 'exactOptionalPropertyTypes', 'noImplicitReturns',
              'noFallthroughCasesInSwitch', 'noImplicitOverride', 'noPropertyAccessFromIndexSignature',
              'noUnusedLocals', 'noUnusedParameters', 'verbatimModuleSyntax', 'isolatedModules',
-             'forceConsistentCasingInFileNames')
-STRICT_OFF = ('allowUnreachableCode', 'allowUnusedLabels')  # strict when explicitly false
-SEVERITY = {'off': 0, 'warn': 1, 'error': 2, 0: 0, 1: 1, 2: 2}
+             'forceConsistentCasingInFileNames') + STRICT_FAMILY
+SEVERITY = {'off': 0, 'warn': 1, 'error': 2, 0: 0, 1: 1, 2: 2, True: 1, False: 0}
 INSTALL = 'run pnpm install --frozen-lockfile --ignore-scripts'
+CAUSE = re.compile(r'^(?:[A-Z][A-Za-z]*)?Error\b|^error TS\d+')
+DERIVED = ('pathsBasePath', 'configFilePath')  # set by TypeScript from where the file is, not by it
 
 
 def severity(entry):
@@ -51,13 +66,11 @@ def strict_flags(opts):
     flags = {name: bool(opts.get(name)) for name in STRICT_ON}
     for name in STRICT_FAMILY:
         flags[name] = bool(opts[name]) if name in opts else bool(opts.get('strict'))
-    for name in STRICT_OFF:
-        flags[name] = opts.get(name) is False
     return flags
 
 
 def eslint_loosened(before, now):
-    """What loosened between two {file: resolved config} maps, keyed by what, with the files it hits."""
+    """{what loosened: [files]} between two {file: resolved config} maps."""
     found = {}
     for rel, was in sorted(before.items()):
         if was.get('ignored'):
@@ -74,9 +87,17 @@ def eslint_loosened(before, now):
                 found.setdefault(f'{rule} turned off or downgraded', []).append(rel)
             elif options(current) != options(entry):
                 found.setdefault(f'{rule} options changed', []).append(rel)
+        was_other, is_other = was.get('other', {}), is_.get('other', {})
+        for key in sorted(set(was_other) | set(is_other)):
+            if key == 'plugins':  # a new plugin only adds rules, which are compared above
+                if set(was_other.get(key) or ()) - set(is_other.get(key) or ()):
+                    found.setdefault('ESLint plugins removed', []).append(rel)
+            elif was_other.get(key) != is_other.get(key):
+                found.setdefault(f'ESLint {key} changed', []).append(rel)
         was_lo, is_lo = was.get('linterOptions', {}), is_.get('linterOptions', {})
-        if severity(is_lo.get('reportUnusedDisableDirectives', 0)) < severity(was_lo.get('reportUnusedDisableDirectives', 0)):
-            found.setdefault('unused disable directives reported less strictly', []).append(rel)
+        for key in ('reportUnusedDisableDirectives', 'reportUnusedInlineConfigs'):
+            if severity(is_lo.get(key, 0)) < severity(was_lo.get(key, 0)):
+                found.setdefault(f'{key} weakened', []).append(rel)
         if was_lo.get('noInlineConfig') and not is_lo.get('noInlineConfig'):
             found.setdefault('inline configuration allowed', []).append(rel)
     return found
@@ -90,6 +111,11 @@ def tsconfig_loosened(name, was, is_):
     for flag in sorted(before):
         if before[flag] and not now[flag]:
             yield f'{name} turned off {flag}'
+    for option in sorted(set(was['options']) | set(is_['options'])):
+        if option in STRICT_ON or option in DERIVED:
+            continue
+        if was['options'].get(option) != is_['options'].get(option):
+            yield f'{name} changed compiler option {option}'
     for key in ('include', 'files'):
         dropped = sorted(set(was[key] or ()) - set(is_[key] or ()))
         if dropped:
@@ -99,59 +125,89 @@ def tsconfig_loosened(name, was, is_):
         yield f'{name} exclude added {", ".join(added)}'
 
 
-def facts(root, config_dir, rels):
-    result = subprocess.run(['node', str(FACTS), str(root), str(config_dir)], cwd=root, input='\n'.join(rels),
+def cause(output):
+    """The line of a Node or compiler failure that says what failed, not the stack below it."""
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()]
+    for line in lines:
+        if CAUSE.match(line):
+            return line
+    return lines[0] if lines else 'no output'
+
+
+def facts(tree, rels):
+    result = subprocess.run(['node', str(FACTS), str(tree)], cwd=tree, input='\n'.join(rels),
                             capture_output=True, text=True)
     if result.returncode:
-        raise ValueError(' | '.join((result.stderr or result.stdout).strip().splitlines()[-3:]) or 'no output')
+        raise ValueError(cause(result.stderr or result.stdout))
     return json.loads(result.stdout)
 
 
-def base_copy(context):
-    """A temporary folder with the base's configuration files and a link to the installed packages."""
-    copy = Path(tempfile.mkdtemp(prefix='guards-toolchain-base-'))
-    os.symlink(context.root / 'node_modules', copy / 'node_modules')
-    for name in FILES:
-        text = text_at_base(context, name)
-        if text is not None:
-            (copy / name).write_text(text, encoding='utf-8')
-    return copy
+def extract_base(context, into):
+    """The base revision's tree under the root, written to `into` with paths relative to the root.
+
+    Run from the root, git archive with the pathspec . keeps only the root's subtree and names its
+    files relative to it, also when the root sits below the Git top level. Any configuration file the
+    base has must come out, or the comparison would silently see no configuration at all."""
+    archive = git(context.root, 'archive', '--format=tar', context.base, '--', '.').stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        for member in tar.getmembers():
+            if member.isfile() or member.isdir():
+                tar.extract(member, into, set_attrs=False, **SAFE)
+    for name in CONFIGS:
+        if text_at_base(context, name) is not None and not (into / name).is_file():
+            raise ValueError(f'{name} is at the base but was not extracted')
+
+
+def loosenings(context, rels):
+    """(where, what) for each loosening; a base that cannot be resolved is one too."""
+    root = context.root
+    with tempfile.TemporaryDirectory(prefix='guards-toolchain-base-') as tmp:
+        base = Path(tmp)
+        extract_base(context, base)
+        os.symlink(root / 'node_modules', base / 'node_modules')
+        try:
+            before = facts(base, rels)
+        except (ValueError, json.JSONDecodeError) as error:
+            return [(WHERE, f'the base configuration cannot be resolved ({error})')]
+    now = facts(root, rels)
+    found = []
+    if before['eslint'] is not None:
+        for what, hit in eslint_loosened(before['eslint'], now['eslint'] or {}).items():
+            shown = ', '.join(hit[:3]) + (f' and {len(hit) - 3} more' if len(hit) > 3 else '')
+            found.append((WHERE, f'{what} ({shown})'))
+        for pattern in sorted(set(now['globalIgnores']) - set(before['globalIgnores'])):
+            found.append((WHERE, f'new global ignore {pattern}'))
+    for name, was in sorted(before['tsconfig'].items()):
+        found += [(name, what) for what in tsconfig_loosened(name, was, now['tsconfig'].get(name))]
+    # Another ESLint configuration overrides the root one for its folder, even before the folder
+    # holds a file to compare.
+    for rel in repository_paths(context, honor_exclude=False):
+        if NESTED.search(rel) and rel != WHERE and text_at_base(context, rel) is None:
+            found.append((rel, f'new ESLint configuration {rel}'))
+    return found
 
 
 def checked(context):
     if not context.base:
         return
     root = context.root
-    if not any(text_at_base(context, name) is not None for name in FILES):
-        return
     if not (root / 'node_modules' / 'eslint').exists() or not (root / 'node_modules' / 'typescript').exists():
-        yield root / FILES[0], 0, f'ESLint and TypeScript are needed to compare the configuration with the base: {INSTALL}'
+        yield root / WHERE, 0, f'ESLint and TypeScript are needed to compare the configuration with the base: {INSTALL}'
         return
     rels = sorted(path.relative_to(root).as_posix() for path in owned_files(context, LINTED, honor_exclude=False))
-    copy = base_copy(context)
     try:
-        before = facts(root, copy, rels)
-        now = facts(root, root, rels)
+        found = loosenings(context, rels)
     except (ValueError, json.JSONDecodeError) as error:
-        yield root / FILES[0], 0, f'cannot resolve the lint or compiler configuration: {error}'
+        yield root / WHERE, 0, f'cannot resolve the current lint or compiler configuration: {error}'
         return
-    finally:
-        shutil.rmtree(copy, ignore_errors=True)
-    loosened = []
-    if before['eslint'] is not None:
-        for what, hit in eslint_loosened(before['eslint'], now['eslint'] or {}).items():
-            shown = ', '.join(hit[:3]) + (f' and {len(hit) - 3} more' if len(hit) > 3 else '')
-            loosened.append((FILES[0], f'{what} ({shown})'))
-    for name, was in sorted(before['tsconfig'].items()):
-        loosened += [(name, what) for what in tsconfig_loosened(name, was, now['tsconfig'].get(name))]
-    if not loosened:
+    if not found:
         return
     history = context.config.history
     now_text = read(root / history) if (root / history).is_file() else None
     base_text = text_at_base(context, base_path(context, 'history'))
     if recorded(changed_lines(base_text, RULE_ID), changed_lines(now_text, RULE_ID), context.config.change_ref):
         return
-    for where, what in loosened:
+    for where, what in found:
         yield root / where, 1, (f'{what}: loosening the lint or compiler configuration needs a new '
                                 f'"- **Changed:** <change>, <date>, <why>" line in the {RULE_ID} history entry')
 

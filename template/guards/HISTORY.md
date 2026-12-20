@@ -134,10 +134,25 @@ The `guard-history` and `guard-config` rules enforce these.
 ### toolchain-config-not-loosened
 - **Scope:** repo
 - **Added:** #55, 2026-12-20
-- **Prevents:** making a lint or type error go away by loosening the configuration instead of fixing the code: a rule turned off, downgraded, dropped or given other options, a file ESLint no longer lints, weaker reporting of unused disable directives, a compiler strictness flag turned off, or a `tsconfig` that covers less.
+- **Prevents:** making a lint or type error go away by loosening the configuration instead of fixing the code:
+  - a rule turned off, downgraded, dropped or given other options;
+  - a file ESLint no longer lints, a new global ignore, or a new nested ESLint configuration;
+  - changed parser, project, settings or processor, or a removed plugin;
+  - weaker reporting of unused disable directives or inline configs;
+  - a compiler strictness flag turned off, or any other compiler option changed (`noCheck`, `paths`, `types`, `outDir`...);
+  - a `tsconfig` that covers less;
+  - a base configuration that cannot be resolved.
+
+  The base tree is extracted and resolved with ESLint's and TypeScript's own resolution, so presets, `extends`, local imports and nested configs count.
 - **Incident:** preventive (#49): `guard-config` protected only `guards/config.json`, and an agent could silence ESLint or `tsc` with a one-line config change that nothing questioned.
-- **Comply:** fix the code the rule or flag reports. When loosening is right, add `- **Changed:** <change>, <date>, <what and why>` to this entry in the same change. A disable comment for one line is linted instead: it must name its rules, say why after `--`, and suppress something.
-- **Not caught:** loosening outside `eslint.config.mjs`, `tsconfig.json` and `tsconfig.test.json` (a script that skips ESLint, another config file), and a package update that changes a preset; review those.
+- **Comply:** fix the code the rule or flag reports. When loosening (or a compiler option change, or a configuration refactor the base cannot resolve) is right, add `- **Changed:** <change>, <date>, <what and why>` to this entry in the same change. A disable comment is linted instead: it must name its rules, say why after `--`, and suppress something, and rules are never configured in comments.
+- **Not caught:**
+  - a `files` block narrowed so that it misses only files that do not exist yet;
+  - loosening outside ESLint and these two tsconfig files, such as a script that skips ESLint;
+  - a package update that changes a preset or plugin, since the base is resolved with the current packages;
+  - what a plugin or processor does, as opposed to its name.
+
+  Review those.
 
 ### fake-contracts-verified
 - **Scope:** tests

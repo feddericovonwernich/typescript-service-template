@@ -71,13 +71,29 @@ export default tseslint.config(
   {
     // An eslint-disable comment that suppresses nothing is an error, and every
     // one must say why after `--`. Each also names the rules it disables and
-    // is closed again (eslint-comments recommended).
-    linterOptions: { reportUnusedDisableDirectives: "error" },
+    // is closed again (eslint-comments recommended). Rules are configured only
+    // here, never in a comment (no-use), where the
+    // toolchain-config-not-loosened guard compares them with the base.
+    linterOptions: {
+      reportUnusedDisableDirectives: "error",
+      reportUnusedInlineConfigs: "error",
+    },
   },
   comments.recommended,
   {
     rules: {
       "@eslint-community/eslint-comments/require-description": "error",
+      "@eslint-community/eslint-comments/no-use": [
+        "error",
+        {
+          allow: [
+            "eslint-disable",
+            "eslint-disable-line",
+            "eslint-disable-next-line",
+            "eslint-enable",
+          ],
+        },
+      ],
     },
   },
   {
