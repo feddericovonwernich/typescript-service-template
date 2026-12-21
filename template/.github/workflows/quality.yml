@@ -56,7 +56,7 @@ jobs:
     # building; running it here too would only duplicate it. If publish-image.yml is disabled or
     # removed, drop this condition so main keeps a central result.
     if: github.event_name == 'pull_request'
-    uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    uses: fvw-development-center/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     permissions:
       contents: read
       pull-requests: read

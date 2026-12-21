@@ -20,7 +20,7 @@ How this service is built, how its messaging works, and how to run and test it. 
 - **Binding:** a rule in RabbitMQ that sends events of a given type to a queue. A service subscribes to an event type by binding its queue to it.
 - **Contract:** a published interface other services rely on: the Protobuf events in `proto/` and the HTTP API's OpenAPI description. A _breaking_ change to one fails the quality gate.
 - **Trusted base revision:** the commit a pull request is compared against (its base branch), so a contract or guard can only change in ways the base allows.
-- **Central quality gate:** the shared checks in [service-workflows](https://github.com/feddericovonwernich/service-workflows) (build, lint, tests, coverage, architecture rules, contracts, licenses, vulnerabilities). CI and the pre-commit hook run the same gate, in a pinned Docker image.
+- **Central quality gate:** the shared checks in [service-workflows](https://github.com/fvw-development-center/service-workflows) (build, lint, tests, coverage, architecture rules, contracts, licenses, vulnerabilities). CI and the pre-commit hook run the same gate, in a pinned Docker image.
 - **Guards:** this repository's own checks (`python3 guards/run.py`) for mistakes a program can refuse, such as a file in the wrong place. [The guard history](../guards/HISTORY.md) explains each one.
 - **Container tests:** tests directly in `test/` that start real PostgreSQL and RabbitMQ in Docker (Testcontainers).
 - **Fakes:** in-memory stand-ins for PostgreSQL or RabbitMQ that the fast tests in `test/unit/` use.
@@ -78,7 +78,7 @@ flowchart LR
 
 **Subscriptions.** `SERVICE_EVENT_BINDINGS` lists the event types (topic patterns) this service's queue is bound to. RabbitMQ is not an event log: a service that was not bound when an event was published never receives it.
 
-**Every published event type needs a subscriber.** Publishing is _mandatory_: if no queue at all is bound to an event's type, RabbitMQ returns it. The event stays in the outbox, and the service logs `Outbox event <id> is waiting: … no queue is bound to routing key "<type>" …`, counts it in `outbox.publish.unroutable`, and retries after 1 s, doubling up to 30 s. It keeps serving and consuming, and sends the event once a queue is bound. Events behind it usually wait too, though with several replicas another one can send them first ([ADR-012](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-012-unroutable-events-wait-in-the-outbox.md)). So start (or bind) the subscribers of an event type before the producer emits it. Mandatory publishing only detects _no_ queue; it cannot tell that one particular subscriber is missing while another is bound.
+**Every published event type needs a subscriber.** Publishing is _mandatory_: if no queue at all is bound to an event's type, RabbitMQ returns it. The event stays in the outbox, and the service logs `Outbox event <id> is waiting: … no queue is bound to routing key "<type>" …`, counts it in `outbox.publish.unroutable`, and retries after 1 s, doubling up to 30 s. It keeps serving and consuming, and sends the event once a queue is bound. Events behind it usually wait too, though with several replicas another one can send them first ([ADR-012](https://github.com/fvw-development-center/typescript-service-template/blob/main/docs/decisions/ADR-012-unroutable-events-wait-in-the-outbox.md)). So start (or bind) the subscribers of an event type before the producer emits it. Mandatory publishing only detects _no_ queue; it cannot tell that one particular subscriber is missing while another is bound.
 
 **Changing subscriptions.** Stop the old replicas first, and change one service's topology at a time: the management check and the binding are not atomic. Remove stale `service.events` bindings of this service's queue explicitly before starting the new configuration; the service refuses to start with unexpected bindings rather than delete them itself.
 
@@ -146,4 +146,4 @@ flowchart LR
   manual --> publish
 ```
 
-The [central quality policy](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md) defines the thresholds, how exceptions are approved, the evidence each run keeps, and what publishing requires.
+The [central quality policy](https://github.com/fvw-development-center/service-workflows/blob/main/docs/QUALITY-POLICY.md) defines the thresholds, how exceptions are approved, the evidence each run keeps, and what publishing requires.

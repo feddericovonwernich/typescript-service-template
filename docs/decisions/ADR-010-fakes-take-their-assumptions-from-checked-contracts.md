@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-19
-- **Issue:** [service-workflows#31](https://github.com/feddericovonwernich/service-workflows/issues/31)
+- **Issue:** [service-workflows#31](https://github.com/fvw-development-center/service-workflows/issues/31)
 
 ## Context
 
@@ -13,7 +13,7 @@
 
 If one of those assumptions is wrong, every fast test still passes and the adapter fails against the real service. Only the container tests could catch it, and nothing tied them to what the fakes assume.
 
-Separately, service-workflows' gate now requires the tests outside `test/unit/` to cover the adapters on their own ([its ADR-001](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/decisions/ADR-001-integration-evidence-is-adapter-coverage.md)). That proves the adapters ran against real services, but not that the fakes agree with those services.
+Separately, service-workflows' gate now requires the tests outside `test/unit/` to cover the adapters on their own ([its ADR-001](https://github.com/fvw-development-center/service-workflows/blob/main/docs/decisions/ADR-001-integration-evidence-is-adapter-coverage.md)). That proves the adapters ran against real services, but not that the fakes agree with those services.
 
 ## Options
 

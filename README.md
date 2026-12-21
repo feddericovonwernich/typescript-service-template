@@ -10,7 +10,7 @@ A GitHub template for TypeScript microservices. Each generated service is its ow
 - **A layered structure** (domain, application, adapters) that a check enforces, so business code never depends on infrastructure.
 - **Tests:** fast unit tests with fakes, and container tests against real PostgreSQL and RabbitMQ (Testcontainers).
 - **Guards:** a Python script, `guards/run.py`, that refuses known mistakes, such as misplaced files, oversized files, broken doc links and disagreeing version pins. [The guard history](template/guards/HISTORY.md) explains each rule.
-- **CI and publishing** through the shared [service-workflows](https://github.com/feddericovonwernich/service-workflows) repository: the quality gate, mutation testing and a scanned container image on GHCR.
+- **CI and publishing** through the shared [service-workflows](https://github.com/fvw-development-center/service-workflows) repository: the quality gate, mutation testing and a scanned container image on GHCR.
 
 ## Generate a service
 
@@ -47,5 +47,5 @@ Run `node --test generate.test.mjs` to check generation locally.
 - [Scope and acceptance](docs/ACCEPTANCE.md): what the template must do, and the evidence that it does.
 - [The messaging contract](docs/MESSAGING-CONTRACT.md) shared with Rust services.
 - [Decision records](docs/decisions/README.md).
-- [Open issues](https://github.com/feddericovonwernich/typescript-service-template/issues).
+- [Open issues](https://github.com/fvw-development-center/typescript-service-template/issues).
 - [AGENTS.md](AGENTS.md), for coding agents.
