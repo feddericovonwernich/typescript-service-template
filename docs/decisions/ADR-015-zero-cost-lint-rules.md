@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
-- **Issue:** [#46](https://github.com/feddericovonwernich/typescript-service-template/issues/46)
+- **Issue:** [#46](https://github.com/fvw-development-center/typescript-service-template/issues/46)
 
 ## Context
 

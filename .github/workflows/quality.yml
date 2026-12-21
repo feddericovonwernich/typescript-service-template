@@ -24,7 +24,7 @@ jobs:
       - run: node --test generate.test.mjs
       - name: Architecture rules match the central gate
         run: |
-          git clone --quiet --depth 1 https://github.com/feddericovonwernich/service-workflows.git "$RUNNER_TEMP/workflows"
+          git clone --quiet --depth 1 https://github.com/fvw-development-center/service-workflows.git "$RUNNER_TEMP/workflows"
           if ! cmp "$RUNNER_TEMP/workflows/scripts/typescript-architecture.cjs" template/.dependency-cruiser.cjs; then
             echo "::error file=template/.dependency-cruiser.cjs::differs from service-workflows scripts/typescript-architecture.cjs: copy the central rules (see the architecture-boundaries history entry)"
             exit 1
@@ -94,7 +94,7 @@ jobs:
         run: test "$(docker image inspect --format '{{.Architecture}}' local/service:arm64)" = arm64
       - name: Reach readiness with PostgreSQL and RabbitMQ
         run: |
-          git clone --quiet --depth 1 https://github.com/feddericovonwernich/service-workflows.git "$RUNNER_TEMP/workflows"
+          git clone --quiet --depth 1 https://github.com/fvw-development-center/service-workflows.git "$RUNNER_TEMP/workflows"
           bash "$RUNNER_TEMP/workflows/scripts/image-smoke" local/service:arm64
 
   central-quality:
@@ -104,7 +104,7 @@ jobs:
     if: github.event_name == 'pull_request'
     # Pull requests gate a service freshly generated from this commit rather than template/ itself,
     # so defects that only appear after generation fail here (ADR-005).
-    uses: feddericovonwernich/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    uses: fvw-development-center/service-workflows/.github/workflows/typescript-quality.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     with:
       generate-template: true
     permissions:

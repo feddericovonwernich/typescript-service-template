@@ -5,7 +5,7 @@ This guide walks through a small feature, from contract to tests, to show where 
 - `POST /orders` validates an order, then stores it together with an `orders.order-placed` event in its outbox, in one transaction. The outbox dispatcher publishes the event to RabbitMQ afterwards.
 - When the billing service publishes `billing.payment-confirmed`, this service marks the order paid.
 
-The code below was built in a freshly generated service, where it passes the typecheck, lint, formatting, the guards, contract mutation and the [central quality gate](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/QUALITY-POLICY.md). Replace the names with your own. [The service design](DESIGN.md) explains the terms used here.
+The code below was built in a freshly generated service, where it passes the typecheck, lint, formatting, the guards, contract mutation and the [central quality gate](https://github.com/fvw-development-center/service-workflows/blob/main/docs/QUALITY-POLICY.md). Replace the names with your own. [The service design](DESIGN.md) explains the terms used here.
 
 ## 1. Define the events
 
@@ -289,7 +289,7 @@ export function orderRoutes(
 }
 ```
 
-Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/feddericovonwernich/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.ts` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
+Register the routes in `src/adapters/inbound/http/routes.ts`, not in `createApp`. `createApp` registers every entry of `featureRoutes` whether or not its use cases are wired. That matters because the quality gate builds the OpenAPI description by calling `createApp` with only a readiness check, and compares it with the base branch: a route registered only when wired would be missing from that check ([ADR-013](https://github.com/fvw-development-center/typescript-service-template/blob/main/docs/decisions/ADR-013-feature-routes-register-in-one-list.md)). `test/unit/routes-always-registered.test.ts` fails if the routes differ between an unwired app and one with every use case wired, and the `routes-only-in-feature-list` guard refuses routes added to the app in `src/startup.ts` or `src/main.ts`.
 
 In `routes.ts`, list the use case, what it does before it is wired, and the routes. Before it is wired a use case must be a function that rejects, so the route answers 500. It must not be `null`, `undefined` or a flag, which the invariance test refuses. Both lists are frozen, so nothing can add a route to them at startup.
 

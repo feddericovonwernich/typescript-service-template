@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   publish:
-    uses: feddericovonwernich/service-workflows/.github/workflows/publish-image.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    uses: fvw-development-center/service-workflows/.github/workflows/publish-image.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     with:
       language: typescript
       application-path: template

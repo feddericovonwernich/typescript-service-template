@@ -1,10 +1,10 @@
 # Scope and acceptance
 
-What the TypeScript template is for, what it must do, and the evidence that it does. Open work is tracked in [issues](https://github.com/feddericovonwernich/typescript-service-template/issues), never here; this page links them.
+What the TypeScript template is for, what it must do, and the evidence that it does. Open work is tracked in [issues](https://github.com/fvw-development-center/typescript-service-template/issues), never here; this page links them.
 
 **Goal:** a public GitHub template that generates standalone TypeScript microservices with the Rust template's behavioral, quality, security and delivery capabilities, interoperable with generated Rust services.
 
-**Architecture:** one repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf and OpenTelemetry, and call the public `feddericovonwernich/service-workflows` repository for quality, mutation and image publishing. The messaging design is in [the messaging contract](MESSAGING-CONTRACT.md); the service design is in [template/docs/DESIGN.md](../template/docs/DESIGN.md).
+**Architecture:** one repository per bounded context. Generated services use hexagonal boundaries, PostgreSQL, RabbitMQ, HTTP, Protobuf and OpenTelemetry, and call the public `fvw-development-center/service-workflows` repository for quality, mutation and image publishing. The messaging design is in [the messaging contract](MESSAGING-CONTRACT.md); the service design is in [template/docs/DESIGN.md](../template/docs/DESIGN.md).
 
 **Stack:** Node.js and pnpm at the versions pinned in `template/.nvmrc` and `packageManager` in `template/package.json`; TypeScript, Fastify, `pg`, `amqplib`, OpenTelemetry, Testcontainers, Vitest, StrykerJS, dependency-cruiser and Buf, pinned in `template/package.json` and its lockfile. The central gate supplies its own pinned analyzers (including Buf and oasdiff) from the service-workflows tools image.
 
@@ -57,12 +57,12 @@ Typical CI time on 2026-12-18: the central gate 4 to 7 minutes, `guards` under a
 
 ### Hexagonal/DDD boundaries
 
-The central gate and the `architecture-boundaries` guard (`guards` job) both refuse type-only imports, infrastructure reached through local modules, and runtime cycles, with one fixture case each ([service-workflows#26](https://github.com/feddericovonwernich/service-workflows/issues/26)).
+The central gate and the `architecture-boundaries` guard (`guards` job) both refuse type-only imports, infrastructure reached through local modules, and runtime cycles, with one fixture case each ([service-workflows#26](https://github.com/fvw-development-center/service-workflows/issues/26)).
 
 ### Cross-language
 
 - `interop/run.sh` exchanged messages in both directions, including non-UTF-8 payloads. Recorded before 2026-12-07.
-- `interop/legacy-migration/run.sh` verified migrating populated legacy Rust state on 2026-12-18 ([#16](https://github.com/feddericovonwernich/typescript-service-template/issues/16), [ADR-008](decisions/ADR-008-migrate-legacy-rust-state-to-the-owning-service.md)):
+- `interop/legacy-migration/run.sh` verified migrating populated legacy Rust state on 2026-12-18 ([#16](https://github.com/fvw-development-center/typescript-service-template/issues/16), [ADR-008](decisions/ADR-008-migrate-legacy-rust-state-to-the-owning-service.md)):
   - It used real legacy queues, retries, dead letters and pending outbox rows.
   - Queued messages moved to their single owner with the same ID, type, bytes and retry count.
   - The current Rust template published the pending rows as new-topology events.
@@ -83,7 +83,7 @@ The central gate and the `architecture-boundaries` guard (`guards` job) both ref
 ### Test quality
 
 - The central gate's coverage threshold applies over all tests. service-workflows' `tests/typescript-policy.py` shows exactly 80% and an empty report failing.
-- The central integration check requires the container tests alone to cover every adapter file and over 80% of adapter lines ([service-workflows ADR-001](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/decisions/ADR-001-integration-evidence-is-adapter-coverage.md)). Locally they cover 91.8%. It also requires each container test to fail when Docker is missing ([service-workflows ADR-002](https://github.com/feddericovonwernich/service-workflows/blob/main/docs/decisions/ADR-002-container-tests-must-fail-without-docker.md)).
+- The central integration check requires the container tests alone to cover every adapter file and over 80% of adapter lines ([service-workflows ADR-001](https://github.com/fvw-development-center/service-workflows/blob/main/docs/decisions/ADR-001-integration-evidence-is-adapter-coverage.md)). Locally they cover 91.8%. It also requires each container test to fail when Docker is missing ([service-workflows ADR-002](https://github.com/fvw-development-center/service-workflows/blob/main/docs/decisions/ADR-002-container-tests-must-fail-without-docker.md)).
 - The SQL and management API answers the fakes assume come from `template/test/contracts/`, and container tests check them against real PostgreSQL and RabbitMQ (`fake-contracts-verified`, [ADR-010](decisions/ADR-010-fakes-take-their-assumptions-from-checked-contracts.md)).
 - The `contract-mutation` job changes the contract values (Stryker's changes; not plain numbers) and requires a container test to fail for each one ([ADR-011](decisions/ADR-011-mutation-test-the-fake-contracts.md)).
 
@@ -96,8 +96,8 @@ The central gate and the `architecture-boundaries` guard (`guards` job) both ref
 ### Publishing
 
 - **`main`, 2026-12-07:** through the protected merge of #4, run 47756067253 passed the image smoke test with real PostgreSQL and RabbitMQ, the HIGH/CRITICAL Trivy gate and SPDX SBOM generation. It published `sha256:aad4213…` tagged `main` and `sha-8dffe03…`.
-- **`main`, 2026-12-18:** after the fix for [#12](https://github.com/feddericovonwernich/typescript-service-template/issues/12), run 50386814372 passed the same gates and published from `main`.
-- **Branch dispatch, 2026-12-18** ([#13](https://github.com/feddericovonwernich/typescript-service-template/issues/13)): run 50417080268 on `verify/branch-dispatch` at `72ee225`:
+- **`main`, 2026-12-18:** after the fix for [#12](https://github.com/fvw-development-center/typescript-service-template/issues/12), run 50386814372 passed the same gates and published from `main`.
+- **Branch dispatch, 2026-12-18** ([#13](https://github.com/fvw-development-center/typescript-service-template/issues/13)): run 50417080268 on `verify/branch-dispatch` at `72ee225`:
   - It passed the same gates.
   - It kept the scan, SBOM, image transfer and published-image evidence (revision `72ee225`, digest `sha256:d2dadff…`).
   - It published only `branch-verify-branch-dispatch-72ee225…` (plus the publisher's run-scoped `candidate-…` tag) and left `main` on `sha256:063d054…`.

@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   mutation:
-    uses: feddericovonwernich/service-workflows/.github/workflows/typescript-mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
+    uses: fvw-development-center/service-workflows/.github/workflows/typescript-mutation.yml@main # zizmor: ignore[unpinned-uses] Required mutable central workflow.
     with:
       generate-template: true
     permissions:
